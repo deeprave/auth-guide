@@ -73,14 +73,14 @@ async def test_runtime_claims_pid_before_startup_and_removes_metadata_before_it(
     assert state.state == "starting"
     assert state.pid == os.getpid()
     assert state.listen == "https://localhost:8443"
-    assert await paths.pid.exists()
-    assert await paths.metadata.exists()
+    assert await AsyncPath(paths.pid).exists()
+    assert await AsyncPath(paths.metadata).exists()
 
     await end_runtime(paths)
 
     assert (await read_state(paths)).state == "stopped"
-    assert not await paths.metadata.exists()
-    assert not await paths.pid.exists()
+    assert not await AsyncPath(paths.metadata).exists()
+    assert not await AsyncPath(paths.pid).exists()
 
 
 def test_lifecycle_paths_use_the_provider_namespace(tmp_path) -> None:
@@ -103,12 +103,12 @@ async def test_rejected_start_preserves_live_runtime_metadata(tmp_path) -> None:
     """A second start never overwrites metadata owned by a live runtime."""
     paths = paths_for(tmp_path)
     await begin_runtime(paths, "https://localhost:8443")
-    original = await paths.metadata.read_text(encoding="utf-8")
+    original = await AsyncPath(paths.metadata).read_text(encoding="utf-8")
 
     with pytest.raises(LifecycleError, match="already running"):
         await begin_runtime(paths, "https://127.0.0.1:9443")
 
-    assert await paths.metadata.read_text(encoding="utf-8") == original
+    assert await AsyncPath(paths.metadata).read_text(encoding="utf-8") == original
     await end_runtime(paths)
 
 
@@ -117,8 +117,8 @@ async def test_start_removes_stale_state_before_claiming_its_own_files(tmp_path)
     """A stale PID and orphan metadata do not block a later runtime."""
     paths = paths_for(tmp_path)
     await AsyncPath(tmp_path).mkdir(parents=True, exist_ok=True)
-    await paths.pid.write_text("999999999\n", encoding="ascii")
-    await paths.metadata.write_text('{"generation": 7, "listen": "https://old.example"}', encoding="utf-8")
+    await AsyncPath(paths.pid).write_text("999999999\n", encoding="ascii")
+    await AsyncPath(paths.metadata).write_text('{"generation": 7, "listen": "https://old.example"}', encoding="utf-8")
 
     await begin_runtime(paths, "https://localhost:8443")
 
@@ -126,6 +126,19 @@ async def test_start_removes_stale_state_before_claiming_its_own_files(tmp_path)
     assert state.state == "starting"
     assert state.pid == os.getpid()
     assert state.listen == "https://localhost:8443"
+    await end_runtime(paths)
+
+
+@pytest.mark.anyio
+async def test_start_removes_unreadable_orphan_metadata_before_claiming_state(tmp_path) -> None:
+    """Orphan metadata cannot prevent a new runtime from recovering its state."""
+    paths = paths_for(tmp_path)
+    await AsyncPath(tmp_path).mkdir(parents=True, exist_ok=True)
+    await AsyncPath(paths.metadata).write_bytes(b"\xff")
+
+    await begin_runtime(paths, "https://localhost:8443")
+
+    assert (await read_state(paths)).state == "starting"
     await end_runtime(paths)
 
 

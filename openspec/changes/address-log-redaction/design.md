@@ -40,6 +40,34 @@ Inspection of installed runtime dependencies establishes the concrete targets:
 
 ## Decisions
 
+### Make redaction policy opt-in and observation-led
+
+`redactor_file` SHALL name the declarative ordered pattern-match and
+replacement rules used for redaction. When it is absent, logging SHALL remain a
+pass-through: auth-guide SHALL not ship a speculative default collection of
+regular expressions or artificial masking values. Rules are added in response
+to concrete observed log messages, with a regression test for each pattern.
+
+The rules file SHALL use a simple line-oriented substitution syntax rather
+than TOML. Each non-empty, non-comment line is an ed-like substitution:
+`s<delimiter><pattern><delimiter><replacement><delimiter>g`. The delimiter is
+the character immediately following `s`, allowing a rule to choose a delimiter
+that does not occur in its pattern or replacement. Rules apply in file order;
+there are no entry names or other per-rule metadata. Inline regular-expression
+flags, such as `(?i)`, keep the line grammar deliberately small.
+
+A backslash escapes a delimiter while the rule line is parsed. In a pattern,
+`\|` is preserved for Python regular expressions, where it matches a literal
+pipe. In a replacement, `\|` becomes a literal pipe before substitution.
+Replacement references use Python's unambiguous `\g<1>` or `\g<name>` form;
+`<1>` on its own is ordinary text. The final `g` requests replacement of every
+non-overlapping match in the rendered record. A substitution replaces only its
+complete matched span; text before and after that span remains unchanged.
+
+`redactor_file` resolves relative paths against the containing directory of the
+selected configuration file. Absolute paths remain absolute, so an operator can
+share a rules file deliberately when required.
+
 ### Chain one process-wide record factory
 
 Install an idempotent wrapper around the currently installed
@@ -54,28 +82,30 @@ only to provider handlers because dependency handlers with `propagate = False`
 would bypass them. A process-wide hook is appropriate because auth-guide is a
 standalone CLI/provider process.
 
-### Use structural rules before generic text masking
+### Apply configured rules without application policy
 
-The record factory will recognise exact dependency logger/message shapes:
+The standalone component parses and compiles only the configured substitutions.
+It has no auth-guide token, email, UUID, HTTPX, SQL, or Tortoise-specific
+patterns. The record factory renders a non-TRACE record's message once, applies
+the configured rules in order, and replaces the record's message and arguments
+with the result so downstream standard handlers cannot format the pre-redacted
+arguments. It applies the same rules to standard exception and stack text.
 
-- `uvicorn.access` five-item access tuples: replace the request target with the
-  existing route/query structural sanitisation before any formatter receives it;
-- `httpx` request-summary records: retain method, authority, path, and status,
-  but parse and sanitise query values in the URL;
-- `tortoise.db_client` parameterised-query records: preserve the SQL text and
-  replace bound values as a unit. This matches Tortoise's reliable
-  `query, values` logging convention without pretending to parse SQL.
+The existing Uvicorn access filter first applies the established INFO-level
+access-target policy, then applies configured substitutions to every textual
+tuple field while preserving Uvicorn's positional access tuple for foreground
+and persistent formatters. The numeric status remains an integer for Uvicorn's
+formatter. TRACE access records bypass this second stage. The no-op
+`RedactingFormatter` is removed; ordinary formatters remain responsible only for
+presentation.
 
-All other records render through a conservative generic masker for auth-guide
-tokens, Bearer credentials, emails, UUIDs, and recognised URLs. Sanitised text
-replaces the original message arguments so downstream handlers cannot format
-their raw values. Logged exception text is rendered and sanitised once before
-handler formatters run.
+### Exempt TRACE diagnostics
 
-The existing Uvicorn access filter and pass-through `RedactingFormatter` will
-be removed because the record factory replaces their protection role. The
-existing HTTP target parsing helpers move to the shared redaction module rather
-than being reimplemented.
+TRACE records bypass configured substitutions entirely. TRACE exists for
+developer debugging and is not a production logging level, so this exception
+is deliberate. The reusable component accepts its bypass level set as an input
+rather than importing auth-guide's logging constants; auth-guide supplies its
+TRACE level and mcp-guide can supply its own equivalent.
 
 ### Keep dependency verbosity independent
 
@@ -95,24 +125,22 @@ same logging boundary and specification requirement.
 
 - [A prior factory has application-specific behaviour] → delegate to it before
   sanitising and install exactly one wrapper.
-- [A dependency changes its logging message shape] → unknown records still pass
-  through generic masking; add an explicit structural rule only with observed
-  dependency evidence and tests.
+- [A rule changes an unintended substring] → rules are opt-in, ordered, and
+  introduced only with an observed-message regression test.
+- [An explicitly configured rules file cannot load] → fail logging
+  configuration instead of silently falling back to pass-through behaviour.
 - [Exception rendering loses original `exc_info` semantics] → retain the normal
-  formatted traceback text after sanitisation; do not expose raw exception
-  arguments to a later formatter.
-- [A direct SQL string embeds secrets] → Tortoise bound values are protected,
-  but deployers must not embed secrets in unparameterised SQL; this is outside
-  reliable generic SQL parsing.
+  formatted traceback text after substitution and do not expose raw exception
+  arguments to a later standard formatter.
 - [The hook affects unrelated in-process handlers] → auth-guide owns the CLI
   and provider process; the cross-cutting protection is intentional.
 
 ## Migration Plan
 
 1. Complete and archive `implement-uvicorn-logging` first.
-2. Deploy without configuration changes; legacy `redactor_file` values remain
-   accepted and ignored.
-3. Verify provider, Uvicorn, HTTPX, and Tortoise diagnostics with both owned
-   and non-propagating test handlers.
+2. Deploy without a `redactor_file` to retain pass-through behaviour, or point
+   it at an observed-message rule set.
+3. Verify provider and dependency diagnostics with both owned and
+   non-propagating test handlers.
 4. Roll back to the prior release if a third-party logger relies on raw message
    arguments; no database or API migration is required.

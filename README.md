@@ -32,6 +32,19 @@ Use `--configdir DIRECTORY` or `AG_CONFIGDIR` to select the provider storage roo
 
 Within the selected storage root, each namespace uses `{namespace}.lifecycle.lock`, `{namespace}.sqlite3`, `{namespace}.pid`, `{namespace}.meta.json`, `{namespace}-certificates.json`, and `{namespace}-config.toml`. This is a breaking filename change: manually rename existing `auth-guide.lifecycle.lock`, `auth-guide.sqlite3`, `auth-guide.pid`, `auth-guide.meta.json`, `certificates.json`, and `config.toml` before upgrading. Legacy filenames are not read.
 
+## Logging redaction
+
+Set `redactor_file` in the selected configuration file to apply ordered substitutions to non-TRACE logging records before any standard handler formats them. Relative paths resolve from that configuration file’s directory; without this setting logging remains pass-through. An explicitly configured file must be readable and valid.
+
+The rules file is UTF-8 text. Each non-empty, non-comment line uses `s<delimiter><pattern><delimiter><replacement><delimiter>g`; choose a delimiter that suits the rule and escape a literal delimiter with a backslash. Rules apply in file order. Python capture groups can be retained with `\g<1>` or `\g<name>`.
+
+```text
+s|([?&]token=)[^&\s]*|\g<1>***|g
+s|(?i)authorization:\s*bearer\s+[^\s,;]+|authorization: Bearer ***|g
+```
+
+Rules should be added for observed log messages and accompanied by a regression test. TRACE records deliberately bypass configured substitutions for developer debugging; do not enable TRACE in production.
+
 ## Running the local provider
 
 The local HTTPS provider is operated with `auth-guide server`. First create any optional configuration scaffold, initialise the local certificate authority, and create the first administrator. `init` displays the initial password and bearer token once, so run it from a terminal and store those credentials safely.

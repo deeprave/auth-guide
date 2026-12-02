@@ -31,7 +31,6 @@ from auth_guide.cli.config import (
     resolve_provider_paths,
 )
 from auth_guide.cli.logging import (
-    RedactingFormatter,
     configure_logging,
     configure_safe_console_logging,
     sanitise_access_target,
@@ -706,18 +705,132 @@ async def test_detached_server_child_receives_resolved_storage_selection(tmp_pat
     ]
 
 
-@pytest.mark.anyio
-async def test_config_init_creates_an_absent_non_secret_scaffold(tmp_path) -> None:
+def test_run_provider_uses_the_shared_async_entry(monkeypatch, tmp_path) -> None:
+    """Foreground and detached commands delegate through one provider boundary."""
+    settings = ServerSettings(resolve_configuration(Path(tmp_path) / "provider.toml"))
+    calls: list[tuple[object, tuple[object, ...]]] = []
+
+    def record_run(function: object, *arguments: object) -> None:
+        """Capture the async handoff without starting a provider."""
+        calls.append((function, arguments))
+
+    monkeypatch.setattr(cli_module.anyio, "run", record_run)
+
+    cli_module.run_provider(settings, 42)
+
+    assert calls == [(cli_module._serve_provider, (settings, 42))]
+
+
+def test_config_init_creates_an_absent_non_secret_scaffold(tmp_path) -> None:
     """Configuration creation is explicit and never overwrites an existing file."""
-    configuration_file = AsyncPath(tmp_path) / "config.toml"
+    configuration_file = Path(tmp_path) / "config.toml"
 
-    await create_configuration_file(configuration_file)
+    create_configuration_file(configuration_file)
 
-    content = await configuration_file.read_text(encoding="utf-8")
+    content = configuration_file.read_text(encoding="utf-8")
     assert "redactor_file" in content
     assert "log_cli = true" in content
     with pytest.raises(FileExistsError):
-        await create_configuration_file(configuration_file)
+        create_configuration_file(configuration_file)
+
+
+def test_relative_redactor_file_resolves_from_the_selected_configuration_file(tmp_path) -> None:
+    """Rules travel with the selected configuration rather than the process directory."""
+    configuration_file = Path(tmp_path) / "provider.toml"
+    configuration_file.write_text('redactor_file = "logging.rules"\n', encoding="utf-8")
+
+    configuration = resolve_configuration(configuration_file)
+
+    assert configuration.redactor_file == Path(tmp_path) / "logging.rules"
+
+
+def test_configured_redactor_file_applies_to_a_dependency_handler(tmp_path) -> None:
+    """CLI logging loads relative rules before a dependency handler formats records."""
+    configuration_file = Path(tmp_path) / "provider.toml"
+    rules_file = Path(tmp_path) / "logging.rules"
+    configuration_file.write_text('redactor_file = "logging.rules"\n', encoding="utf-8")
+    rules_file.write_text("s|token=[^\\s]+|token=***|g\n", encoding="utf-8")
+    configuration = resolve_configuration(configuration_file)
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    logger = logging.getLogger("dependency.configured-redaction-test")
+    original_level = logger.level
+    original_propagate = logger.propagate
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        configure_logging(configuration, cli_only=True)
+        logger.info("request token=raw-value complete")
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(original_level)
+        logger.propagate = original_propagate
+        configure_safe_console_logging()
+
+    assert stream.getvalue() == "request token=*** complete\n"
+
+
+def test_configured_redactor_applies_to_structurally_sanitised_access_targets(tmp_path) -> None:
+    """Access targets retain structural masking before configured substitution."""
+    configuration_file = Path(tmp_path) / "provider.toml"
+    rules_file = Path(tmp_path) / "logging.rules"
+    configuration_file.write_text('redactor_file = "logging.rules"\n', encoding="utf-8")
+    rules_file.write_text(
+        "s|127\\.0\\.0\\.1|client|g\ns|GET|METHOD|g\ns|secret-value|***|g\ns|1\\.1|2.0|g\n",
+        encoding="utf-8",
+    )
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    access_logger = logging.getLogger("uvicorn.access")
+    access_logger.addHandler(handler)
+    try:
+        configure_logging(resolve_configuration(configuration_file), cli_only=False, foreground=False)
+        access_logger.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5000", "GET", "/v1/secret-value?token=raw", "1.1", 200)
+    finally:
+        access_logger.removeHandler(handler)
+        configure_safe_console_logging()
+
+    assert "secret-value" not in stream.getvalue()
+    assert 'client:5000 - "METHOD /v1/***?token=*** HTTP/2.0" 200' in stream.getvalue()
+
+
+def test_trace_access_targets_bypass_configured_redaction(tmp_path) -> None:
+    """TRACE access diagnostics remain verbatim after their structural policy runs."""
+    configuration_file = Path(tmp_path) / "provider.toml"
+    rules_file = Path(tmp_path) / "logging.rules"
+    configuration_file.write_text('redactor_file = "logging.rules"\n', encoding="utf-8")
+    rules_file.write_text("s|secret-value|***|g\n", encoding="utf-8")
+    stream = StringIO()
+    handler = logging.StreamHandler(stream)
+    handler.setLevel(logging_module.TRACE)
+    access_logger = logging.getLogger("uvicorn.access")
+    access_logger.addHandler(handler)
+    try:
+        configure_logging(resolve_configuration(configuration_file), cli_only=False, foreground=False)
+        access_logger.log(
+            logging_module.TRACE,
+            '%s - "%s %s HTTP/%s" %d',
+            "127.0.0.1:5000",
+            "GET",
+            "/v1/secret-value?token=raw",
+            "1.1",
+            200,
+        )
+    finally:
+        access_logger.removeHandler(handler)
+        configure_safe_console_logging()
+
+    assert "/v1/secret-value?token=***" in stream.getvalue()
+
+
+def test_missing_configured_redactor_file_fails_logging_configuration(tmp_path) -> None:
+    """An explicit operator policy cannot silently degrade to pass-through."""
+    configuration_file = Path(tmp_path) / "provider.toml"
+    configuration_file.write_text('redactor_file = "missing.rules"\n', encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Unable to read redactor file"):
+        configure_logging(resolve_configuration(configuration_file), cli_only=True)
 
 
 @pytest.mark.anyio
@@ -816,30 +929,43 @@ async def test_secret_generating_commands_require_terminal_output() -> None:
     assert "terminal stdout" in token.output
 
 
-@pytest.mark.anyio
-async def test_cli_allows_empty_privilege_lists(monkeypatch) -> None:
+def test_cli_allows_empty_privilege_lists(monkeypatch, tmp_path) -> None:
     """Account and token creation accept ordinary authenticated access."""
     monkeypatch.setenv("AUTH_GUIDE_TOKEN", "agt_example")
-    environment = dict(os.environ)
-    account = await anyio.run_process(
-        ["uv", "run", "auth-guide", "--address", "https://127.0.0.1:1", "account", "create", "member@example.com"],
-        input=b"too short\ntoo short\ninitial password\ninitial password\n",
-        env=environment,
-        check=False,
-    )
-    token = await anyio.run_process(
-        ["uv", "run", "auth-guide", "token", "create", "laptop"],
-        env=environment,
-        check=False,
-    )
+    requests: list[dict[str, object] | None] = []
 
-    assert account.returncode != 0
-    assert b"Missing option '--grant'" not in account.stderr
-    assert b"Password must contain at least 12 characters" in account.stderr
-    assert b"Could not reach the management API" in account.stderr
-    assert token.returncode != 0
-    assert b"Missing option '--scope'" not in token.stderr
-    assert b"terminal stdout" in token.stderr
+    def request(
+        address: str,
+        token: str | None,
+        method: str,
+        path: str,
+        json_body: dict[str, object] | None = None,
+    ) -> object:
+        """Record a CLI request without making a network connection."""
+        assert (address, token, method, path) == (
+            "https://127.0.0.1:1",
+            "agt_example",
+            "POST",
+            "/v1/accounts",
+        )
+        requests.append(json_body)
+        return {"id": "created"}
+
+    monkeypatch.setattr(cli_module, "_prompt_password", lambda _: "initial password")
+    monkeypatch.setattr(cli_module, "_request", request)
+    runner = CliRunner()
+    configuration = ["--config", str(Path(tmp_path) / "config.toml")]
+    account = runner.invoke(
+        cli,
+        [*configuration, "--address", "https://127.0.0.1:1", "account", "create", "member@example.com"],
+    )
+    token = runner.invoke(cli, [*configuration, "token", "create", "laptop"])
+
+    assert account.exit_code == 0
+    assert requests == [{"email": "member@example.com", "grants": [], "password": "initial password"}]
+    assert token.exit_code != 0
+    assert "Missing option '--scope'" not in token.output
+    assert "terminal stdout" in token.output
 
 
 @pytest.mark.anyio
@@ -1090,11 +1216,3 @@ async def test_cli_uses_only_the_trusted_https_management_api(tmp_path, monkeypa
                 await serving
                 await store.aclose()
                 await authority.remove_system_trust(trust_store)
-
-
-@pytest.mark.anyio
-async def test_current_log_redactor_is_an_explicit_pass_through() -> None:
-    """The deferred rules-file policy leaves ordinary messages unchanged for now."""
-    record = logging.LogRecord("auth_guide", logging.INFO, __file__, 1, "ordinary message", (), None)
-
-    assert RedactingFormatter("%(message)s").format(record) == "ordinary message"
