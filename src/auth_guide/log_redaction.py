@@ -114,7 +114,7 @@ class RedactingRecordFactory:
             _redact_exception(record, rules)
             if record.stack_info:
                 record.stack_info = rules.apply(record.stack_info)
-        except (TypeError, ValueError, re.error):
+        except Exception:
             record.msg = "<unrenderable redacted log record>"
             record.args = ()
             record.exc_info = None
@@ -157,6 +157,8 @@ def _unescape_replacement_delimiter(value: str, delimiter: str) -> str:
 
 def _redact_exception(record: logging.LogRecord, rules: RedactionRules) -> None:
     """Render exception text once so later standard formatters cannot expose it."""
+    if record.exc_text:
+        record.exc_text = rules.apply(record.exc_text)
     if not record.exc_info:
         return
     rendered = "".join(traceback.format_exception(*record.exc_info))
