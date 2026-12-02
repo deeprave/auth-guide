@@ -15,8 +15,7 @@ def get_auth_config_dir(config_dir: str | Path | None = None) -> Path:
         return Path(config_dir)
 
     if os.name != "nt":
-        xdg_config_home = os.environ.get("XDG_CONFIG_HOME")
-        if xdg_config_home:
+        if xdg_config_home := os.environ.get("XDG_CONFIG_HOME"):
             xdg_config_path = Path(xdg_config_home)
             if xdg_config_path.is_absolute():
                 return xdg_config_path / "mcp-guide" / "auth"

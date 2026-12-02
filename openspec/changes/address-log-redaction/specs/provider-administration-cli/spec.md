@@ -12,11 +12,17 @@ INFO by default with no timestamp or visible level name, independently resolved
 through `--log-console`, `AG_LOGCONSOLE`, and `log_level_console`. File and
 syslog handlers SHALL be opt-in and suppressible for CLI-only commands. Their
 level resolves through `--log-level`, `AG_LOGLEVEL`, and `log_level`, defaulting
-to DEBUG. The provider SHALL sanitise every standard-library logging record in
-its process before handler selection or propagation, including records emitted
-by dependencies with non-propagating handlers. The generated configuration
-SHALL include `log_cli`; legacy `redactor_file` entries SHALL be ignored. Raw
-passwords and issued tokens SHALL never reach any logger.
+to DEBUG. The generated configuration SHALL include `log_cli` and an optional
+`redactor_file` path. A relative `redactor_file` SHALL resolve from the
+selected configuration file's directory. When configured, the provider SHALL
+apply its substitution rules to every non-TRACE standard-library logging record
+before handler selection or propagation, including records emitted by
+dependencies with non-propagating handlers. `uvicorn.access` SHALL first apply
+its existing structural access-target policy, then apply configured substitutions
+to each resulting textual tuple field while retaining Uvicorn's positional
+access tuple. When absent, it SHALL leave records unchanged. An unreadable or malformed configured rules file SHALL fail
+logging configuration. Raw passwords and issued tokens SHALL never reach any
+logger.
 
 #### Scenario: Console verbosity is raised independently
 - **WHEN** an operator supplies `--log-console DEBUG`
@@ -31,27 +37,39 @@ passwords and issued tokens SHALL never reach any logger.
 - **THEN** the CLI uses Click's usage output to explain it
 
 #### Scenario: A dependency uses its own handler
-- **WHEN** a dependency emits a standard logging record through a non-propagating handler
-- **THEN** recognised sensitive values in that record are sanitised before its handler receives it
+- **WHEN** a dependency emits a standard logging record through a non-propagating handler while `redactor_file` is configured
+- **THEN** its configured substitutions are applied before its handler receives it
+
+#### Scenario: No redactor file is configured
+- **WHEN** an operator omits `redactor_file`
+- **THEN** logging remains pass-through
+
+#### Scenario: A TRACE record is emitted
+- **WHEN** a provider or dependency emits a TRACE record while `redactor_file` is configured
+- **THEN** configured substitutions do not alter that record
+
+#### Scenario: A configured rule matches an access field
+- **WHEN** a non-TRACE Uvicorn access record has a structurally sanitised textual field matching a configured substitution
+- **THEN** the rendered access record contains the substituted field
 
 ## ADDED Requirements
 
-### Requirement: Structural dependency diagnostics
-The provider SHALL retain diagnostic structure while sanitising known
-dependency record formats. Uvicorn access records and HTTPX outbound-request
-records SHALL retain method, route shape, status, and query names without raw
-query values. Tortoise database-client records SHALL retain query structure
-without raw bound values. Exception text emitted through standard logging SHALL
-be sanitised before formatting.
+### Requirement: Declarative redaction rules
+The redactor rules file SHALL contain ordered ed-like substitution lines in the
+form `s<delimiter><pattern><delimiter><replacement><delimiter>g`. Blank lines and lines
+starting with `#` SHALL be ignored. A delimiter escaped with a backslash SHALL
+remain literal within a pattern or replacement.
 
-#### Scenario: HTTPX reports an outbound management request
-- **WHEN** HTTPX logs a management request whose URL contains account selectors
-- **THEN** the emitted record retains the request method and URL shape but masks selector values
+#### Scenario: A rule contains its delimiter
+- **WHEN** a pattern or replacement needs the chosen delimiter literally
+- **THEN** the operator escapes it with a backslash
 
-#### Scenario: Tortoise reports a parameterised query
-- **WHEN** Tortoise logs a database query with bound account or credential values
-- **THEN** the emitted record retains diagnostic query structure without those raw values
+### Requirement: Ordered rule application
+The provider SHALL apply configured rules in file order to every non-overlapping
+match in a rendered non-TRACE logging record. Each replacement SHALL change
+only its complete matched span and leave surrounding text intact. Replacement
+references SHALL use Python `\g<index>` or `\g<name>` syntax.
 
-#### Scenario: A logged exception contains a recognised selector
-- **WHEN** an exception message emitted through standard logging contains a recognised sensitive value
-- **THEN** formatted exception output masks that value
+#### Scenario: A rule preserves a captured prefix
+- **WHEN** a rule captures a non-sensitive prefix and replaces the remainder of its match
+- **THEN** its replacement can retain the prefix through `\g<1>` without changing surrounding text

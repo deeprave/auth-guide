@@ -27,11 +27,12 @@ from auth_guide.cli.client import (
     ManagementClientConfiguration,
 )
 from auth_guide.cli.config import create_configuration_file, resolve_configuration, resolve_provider_paths
+from auth_guide.cli.lifecycle import read_state
 from auth_guide.cli.logging import configure_logging, configure_safe_console_logging, get_logger
 from auth_guide.provider import DEFAULT_NAMESPACE
 from auth_guide.secrets import PlatformSecretProvider, SecretProviderError
 from auth_guide.server import ProviderServerRuntime, ServerRuntimeError, ServerSettings
-from auth_guide.server.lifecycle import LifecycleError, paths_for, process_is_live, read_state
+from auth_guide.server.lifecycle import LifecycleError, paths_for, process_is_live
 from auth_guide.system_trust import TrustStoreError, select_system_trust_store
 from auth_guide.tls import (
     CertificateAuthorityAlreadyInitialisedError,
@@ -235,17 +236,17 @@ def _is_help_request(context: click.Context) -> bool:
     return context.resilient_parsing or bool(context.meta.get("help_requested"))
 
 
-async def _request(
+def _request(
     address: str,
     token: str | None,
     method: str,
     path: str,
     json_body: dict[str, object] | None = None,
 ) -> object:
-    """Run one prepared management request asynchronously."""
+    """Run one prepared management request for a synchronous CLI command."""
     try:
         client = ManagementAPIClient(ManagementClientConfiguration(address, token))
-        return await client.request(method, path, json=json_body, timeout=DEFAULT_TIMEOUT)
+        return client.request(method, path, json=json_body, timeout=DEFAULT_TIMEOUT)
     except (ManagementAPIError, ValueError) as error:
         _operational_failure(str(error))
 
@@ -261,7 +262,7 @@ def initialise_config(context: click.Context) -> None:
     """Create an absent commented configuration scaffold."""
     target = context.obj["configuration"].configuration_file
     try:
-        anyio.run(create_configuration_file, anyio.Path(target))
+        create_configuration_file(target)
     except FileExistsError:
         _operational_failure(f"Configuration file already exists: {target}")
     except OSError as error:
@@ -363,6 +364,11 @@ async def _serve_provider(settings: ServerSettings, ready_fd: int | None = None)
         raise
 
 
+def run_provider(settings: ServerSettings, ready_fd: int | None = None) -> None:
+    """Enter the provider's single asynchronous command boundary."""
+    anyio.run(_serve_provider, settings, ready_fd)
+
+
 def _server_child_arguments(context: click.Context, listen: str | None, ready_fd: int) -> list[str]:
     """Build the detached self-exec invocation without forwarding credentials."""
     configuration = context.obj["configuration"]
@@ -423,7 +429,7 @@ def server() -> None:
 def foreground_server(context: click.Context, listen: str | None) -> None:
     """Run the HTTPS provider attached to this terminal."""
     try:
-        anyio.run(_serve_provider, _server_settings(context, listen))
+        run_provider(_server_settings(context, listen))
     except (LifecycleError, ServerRuntimeError, OSError, ValueError) as error:
         _operational_failure(str(error))
 
@@ -470,7 +476,7 @@ def server_status(context: click.Context) -> None:
     """Write structured local server lifecycle status."""
     try:
         configuration = context.obj["configuration"]
-        state = anyio.run(read_state, paths_for(configuration.storage_root, configuration.namespace))
+        state = read_state(paths_for(configuration.storage_root, configuration.namespace))
     except (LifecycleError, OSError, ValueError) as error:
         _operational_failure(str(error))
     click.echo(state.as_json())
@@ -481,7 +487,7 @@ def server_status(context: click.Context) -> None:
 def _signal_running_server(context: click.Context, signal_number: signal.Signals) -> int:
     """Read and signal a live runtime without modifying lifecycle state."""
     configuration = context.obj["configuration"]
-    state = anyio.run(read_state, paths_for(configuration.storage_root, configuration.namespace))
+    state = read_state(paths_for(configuration.storage_root, configuration.namespace))
     if state.state == "stopped":
         _operational_failure("auth-guide server is not running")
     if state.state == "stale" or state.pid is None or not process_is_live(state.pid):
@@ -513,7 +519,7 @@ def restart_server(context: click.Context) -> None:
     try:
         configuration = context.obj["configuration"]
         lifecycle_paths = paths_for(configuration.storage_root, configuration.namespace)
-        state = anyio.run(read_state, lifecycle_paths)
+        state = read_state(lifecycle_paths)
         if state.state == "starting" or state.generation == 0:
             _operational_failure("auth-guide server is still starting")
         previous_generation = state.generation or 0
@@ -523,7 +529,7 @@ def restart_server(context: click.Context) -> None:
         _operational_failure(str(error))
     deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
-        current = anyio.run(read_state, lifecycle_paths)
+        current = read_state(lifecycle_paths)
         if current.state == "running" and current.generation is not None and current.generation >= target_generation:
             get_logger("auth_guide").info("auth-guide server restarted.")
             return
@@ -540,7 +546,7 @@ def restart_server(context: click.Context) -> None:
 def run_server_child(context: click.Context, listen: str | None, ready_fd: int) -> None:
     """Run one detached provider child for the private start protocol."""
     try:
-        anyio.run(_serve_provider, _server_settings(context, listen), ready_fd)
+        run_provider(_server_settings(context, listen), ready_fd)
     except (LifecycleError, ServerRuntimeError, OSError, ValueError):
         raise click.exceptions.Exit(1) from None
 
@@ -649,7 +655,7 @@ def account() -> None:
 @click.pass_context
 def list_accounts(context: click.Context) -> None:
     """List accounts visible to the authenticated operator."""
-    result = anyio.run(_request, context.obj["address"], _operator_token(context), "GET", "/v1/accounts")
+    result = _request(context.obj["address"], _operator_token(context), "GET", "/v1/accounts")
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -657,7 +663,7 @@ def list_accounts(context: click.Context) -> None:
 @click.pass_context
 def read_own_account(context: click.Context) -> None:
     """Show the authenticated account's complete non-secret record."""
-    result = anyio.run(_request, context.obj["address"], _operator_token(context), "GET", "/v1/accounts/me")
+    result = _request(context.obj["address"], _operator_token(context), "GET", "/v1/accounts/me")
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -674,7 +680,7 @@ def update_own_account(context: click.Context, email: str | None, full_name: str
         body["email"] = email
     if full_name is not None:
         body["full_name"] = full_name
-    result = anyio.run(_request, context.obj["address"], _operator_token(context), "PATCH", "/v1/accounts/me", body)
+    result = _request(context.obj["address"], _operator_token(context), "PATCH", "/v1/accounts/me", body)
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -684,8 +690,7 @@ def replace_own_password(context: click.Context) -> None:
     """Replace the authenticated account's password through a hidden prompt."""
     token = _operator_token(context)
     password = _prompt_password("New password")
-    result = anyio.run(
-        _request,
+    result = _request(
         context.obj["address"],
         token,
         "POST",
@@ -699,7 +704,7 @@ def replace_own_password(context: click.Context) -> None:
 @click.pass_context
 def close_own_account(context: click.Context) -> None:
     """Make the authenticated account immediately inactive."""
-    result = anyio.run(_request, context.obj["address"], _operator_token(context), "POST", "/v1/accounts/me/close")
+    result = _request(context.obj["address"], _operator_token(context), "POST", "/v1/accounts/me/close")
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -726,7 +731,7 @@ def create_account(
         body["full_name"] = full_name
     if expires_at is not None:
         body["expires_at"] = expires_at
-    result = anyio.run(_request, context.obj["address"], token, "POST", "/v1/accounts", body)
+    result = _request(context.obj["address"], token, "POST", "/v1/accounts", body)
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -740,7 +745,7 @@ def delete_account(context: click.Context, account: str) -> None:
         path = f"/v1/accounts/{selector['account_id']}"
     else:
         path = f"/v1/accounts?email={quote(str(selector['account_email']), safe='')}"
-    anyio.run(_request, context.obj["address"], _operator_token(context), "DELETE", path)
+    _request(context.obj["address"], _operator_token(context), "DELETE", path)
     get_logger("auth_guide").info("Account deleted.")
 
 
@@ -755,7 +760,7 @@ def show_account(context: click.Context, account: str) -> None:
         if "account_id" in selector
         else f"/v1/accounts?email={quote(str(selector['account_email']), safe='')}"
     )
-    result = anyio.run(_request, context.obj["address"], _operator_token(context), "GET", path)
+    result = _request(context.obj["address"], _operator_token(context), "GET", path)
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -764,8 +769,7 @@ def show_account(context: click.Context, account: str) -> None:
 @click.pass_context
 def reactivate_account(context: click.Context, account: str) -> None:
     """Reactivate an account selected by UUID or email."""
-    result = anyio.run(
-        _replace_account,
+    result = _replace_account(
         context.obj["address"],
         _operator_token(context),
         account,
@@ -787,7 +791,7 @@ def reset_account_password(context: click.Context, account: str) -> None:
         if "account_id" in selector
         else f"/v1/accounts/password?email={quote(str(selector['account_email']), safe='')}"
     )
-    result = anyio.run(_request, context.obj["address"], token, "POST", path, {"password": password})
+    result = _request(context.obj["address"], token, "POST", path, {"password": password})
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -807,18 +811,18 @@ def list_grants(context: click.Context, account: str) -> None:
         if "account_id" in selector
         else f"/v1/accounts?email={quote(str(selector['account_email']), safe='')}"
     )
-    result = anyio.run(_request, context.obj["address"], _operator_token(context), "GET", path)
+    result = _request(context.obj["address"], _operator_token(context), "GET", path)
     if not isinstance(result, dict):
         _operational_failure("Provider returned an invalid account response")
     click.echo(json.dumps(result.get("grants", []), indent=2))
 
 
-async def _replace_account(address: str, token: str, account: str, update: dict[str, object]) -> object:
+def _replace_account(address: str, token: str, account: str, update: dict[str, object]) -> object:
     """Apply a privileged account update through its existing management route."""
     selector = _account_selector(account)
     if "account_id" in selector:
-        return await _request(address, token, "PATCH", f"/v1/accounts/{selector['account_id']}", update)
-    return await _request(
+        return _request(address, token, "PATCH", f"/v1/accounts/{selector['account_id']}", update)
+    return _request(
         address,
         token,
         "PATCH",
@@ -827,9 +831,9 @@ async def _replace_account(address: str, token: str, account: str, update: dict[
     )
 
 
-async def _replace_grants(address: str, token: str, account: str, grants: list[str]) -> object:
+def _replace_grants(address: str, token: str, account: str, grants: list[str]) -> object:
     """Replace one account's grant set through its existing management route."""
-    return await _replace_account(address, token, account, {"grants": grants})
+    return _replace_account(address, token, account, {"grants": grants})
 
 
 @grant.command("set")
@@ -841,14 +845,14 @@ def set_grants(context: click.Context, account: str, grants: tuple[str, ...], co
     """Replace an account's complete grant set; omitted grants clear it with --clear."""
     if not grants and not confirm_empty:
         _operational_failure("Clearing every grant requires --clear")
-    result = anyio.run(_replace_grants, context.obj["address"], _operator_token(context), account, list(grants))
+    result = _replace_grants(context.obj["address"], _operator_token(context), account, list(grants))
     click.echo(json.dumps(result, indent=2, default=str))
 
 
-async def _mutate_grants(address: str, token: str, account: str, grant: str, remove: bool) -> object:
+def _mutate_grants(address: str, token: str, account: str, grant: str, remove: bool) -> object:
     """Request an atomic provider-side addition or removal of one grant."""
     operation = "remove_grants" if remove else "add_grants"
-    return await _replace_account(address, token, account, {operation: [grant]})
+    return _replace_account(address, token, account, {operation: [grant]})
 
 
 @grant.command("add")
@@ -857,7 +861,7 @@ async def _mutate_grants(address: str, token: str, account: str, grant: str, rem
 @click.pass_context
 def add_grant(context: click.Context, account: str, grant: str) -> None:
     """Add one grant without discarding the account's other grants."""
-    result = anyio.run(_mutate_grants, context.obj["address"], _operator_token(context), account, grant, False)
+    result = _mutate_grants(context.obj["address"], _operator_token(context), account, grant, False)
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -867,7 +871,7 @@ def add_grant(context: click.Context, account: str, grant: str) -> None:
 @click.pass_context
 def remove_grant(context: click.Context, account: str, grant: str) -> None:
     """Remove one grant without changing the account's other grants."""
-    result = anyio.run(_mutate_grants, context.obj["address"], _operator_token(context), account, grant, True)
+    result = _mutate_grants(context.obj["address"], _operator_token(context), account, grant, True)
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -888,7 +892,7 @@ def create_token(context: click.Context, label: str, scopes: tuple[str, ...], ac
     body: dict[str, object] = {"label": label, "scopes": list(scopes)}
     if account is not None:
         body.update(_account_selector(account))
-    result = anyio.run(_request, context.obj["address"], _operator_token(context), "POST", "/v1/tokens", body)
+    result = _request(context.obj["address"], _operator_token(context), "POST", "/v1/tokens", body)
     if not isinstance(result, dict) or not isinstance(result.get("token"), str):
         _operational_failure("Provider returned an invalid token response")
     metadata = {key: value for key, value in result.items() if key != "token"}
@@ -908,7 +912,7 @@ def list_tokens(context: click.Context, account: str | None) -> None:
             path = f"/v1/tokens?account_id={selector['account_id']}"
         else:
             path = f"/v1/tokens?account_email={quote(str(selector['account_email']), safe='')}"
-    result = anyio.run(_request, context.obj["address"], _operator_token(context), "GET", path)
+    result = _request(context.obj["address"], _operator_token(context), "GET", path)
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -919,8 +923,7 @@ def list_tokens(context: click.Context, account: str | None) -> None:
 def relabel_token(context: click.Context, token_id: str, label: str) -> None:
     """Change an existing token's non-secret label."""
     token_record_id = _token_record_id(token_id)
-    result = anyio.run(
-        _request,
+    result = _request(
         context.obj["address"],
         _operator_token(context),
         "PATCH",
@@ -936,5 +939,5 @@ def relabel_token(context: click.Context, token_id: str, label: str) -> None:
 def revoke_token(context: click.Context, token_id: str) -> None:
     """Permanently revoke one token by its non-secret record identifier."""
     token_record_id = _token_record_id(token_id)
-    anyio.run(_request, context.obj["address"], _operator_token(context), "DELETE", f"/v1/tokens/{token_record_id}")
+    _request(context.obj["address"], _operator_token(context), "DELETE", f"/v1/tokens/{token_record_id}")
     get_logger("auth_guide").info("Token revoked.")

@@ -6,8 +6,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from anyio import Path as AsyncPath
-
 from auth_guide.config_paths import get_auth_config_dir
 from auth_guide.provider import DEFAULT_NAMESPACE, validate_namespace
 
@@ -24,7 +22,7 @@ CONFIGURATION_SCAFFOLD = """# auth-guide administration configuration
 # log_syslog = false
 # log_cli = true  # Set false to suppress file and syslog handlers for CLI commands.
 # file_log_format = \"%(asctime)s - %(name)s - %(levelname)s - %(message)s\"
-# redactor_file = \"\"  # Reserved for future declarative redaction rules.
+# redactor_file = \"\"  # Optional path to ordered logging-redaction substitutions.
 """
 
 
@@ -44,6 +42,7 @@ class CLIConfiguration:
     file_log_format: str
     storage_root: Path
     namespace: str = DEFAULT_NAMESPACE
+    redactor_file: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +124,7 @@ def resolve_configuration(
         cli_log=_resolve_boolean(cli_log, environment.get("AG_CLILOG"), values.get("log_cli"), True),
         console_log_format=_resolve_string(None, None, values.get("console_log_format"), DEFAULT_CONSOLE_LOG_FORMAT),
         file_log_format=_resolve_string(None, None, values.get("file_log_format"), DEFAULT_FILE_LOG_FORMAT),
+        redactor_file=_resolve_redactor_file(values.get("redactor_file"), configuration_file),
         storage_root=storage_root or configuration_file.parent,
         namespace=namespace,
     )
@@ -166,6 +166,16 @@ def _resolve_optional_string(
     return value
 
 
+def _resolve_redactor_file(configuration: object | None, configuration_file: Path) -> Path | None:
+    """Resolve an optional rules path from the selected configuration file."""
+    if configuration in (None, ""):
+        return None
+    if not isinstance(configuration, str):
+        raise ValueError("Configuration value must be a string")
+    path = Path(configuration)
+    return path if path.is_absolute() else configuration_file.parent / path
+
+
 def _resolve_boolean(
     command_line: bool | None,
     environment: str | None,
@@ -193,8 +203,8 @@ def _parse_boolean(value: str) -> bool:
     raise ValueError("Environment boolean must be true or false")
 
 
-async def create_configuration_file(configuration_file: AsyncPath) -> None:
+def create_configuration_file(configuration_file: Path) -> None:
     """Create the documented non-secret configuration scaffold exactly once."""
-    await configuration_file.parent.mkdir(parents=True, exist_ok=True)
-    async with await configuration_file.open("x", encoding="utf-8") as stream:
-        await stream.write(CONFIGURATION_SCAFFOLD)
+    configuration_file.parent.mkdir(parents=True, exist_ok=True)
+    with configuration_file.open("x", encoding="utf-8") as stream:
+        stream.write(CONFIGURATION_SCAFFOLD)

@@ -1,4 +1,4 @@
-"""Async HTTPS client for auth-guide's management API."""
+"""Synchronous HTTPS client for auth-guide's management CLI."""
 
 import ssl
 from collections.abc import Mapping
@@ -30,7 +30,7 @@ class ManagementAPIClient:
             raise ValueError("Management API address must use HTTPS")
         self._configuration = configuration
 
-    async def request(
+    def request(
         self,
         method: str,
         path: str,
@@ -44,13 +44,13 @@ class ManagementAPIClient:
         if self._configuration.bearer_token is not None:
             headers["Authorization"] = f"Bearer {self._configuration.bearer_token}"
         try:
-            async with httpx.AsyncClient(
+            with httpx.Client(
                 base_url=self._configuration.address,
                 headers=headers,
                 timeout=timeout,
                 verify=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT),
             ) as client:
-                response = await client.request(method, path, json=json, params=params)
+                response = client.request(method, path, json=json, params=params)
         except httpx.RequestError as error:
             raise ManagementAPIError(f"Could not reach the management API at {self._configuration.address}") from error
         if response.is_error:

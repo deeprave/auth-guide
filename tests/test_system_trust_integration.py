@@ -3,8 +3,10 @@
 import asyncio
 import ssl
 from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from platform import system
+from threading import Thread
 
 import pytest
 from anyio import Path as AsyncPath
@@ -44,23 +46,32 @@ async def connect_with_cli_system_trust(authority: LocalCertificateAuthority, di
     server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     server_context.load_cert_chain(str(certificate_path), str(private_key_path))
 
-    async def handle_connection(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        writer.write(
-            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-            b'Content-Length: 20\r\nConnection: close\r\n\r\n{"status":"trusted"}'
-        )
-        await writer.drain()
-        writer.close()
-        await writer.wait_closed()
+    class TrustedHandler(BaseHTTPRequestHandler):
+        """Return one trusted response through the synchronous test server."""
 
-    server = await asyncio.start_server(handle_connection, "127.0.0.1", 0, ssl=server_context)
+        def do_GET(self) -> None:  # noqa: N802
+            body = b'{"status":"trusted"}'
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Suppress expected local test-server request diagnostics."""
+
+    server = HTTPServer(("127.0.0.1", 0), TrustedHandler)
+    server.socket = server_context.wrap_socket(server.socket, server_side=True)
+    thread = Thread(target=server.serve_forever)
+    thread.start()
     try:
-        port = server.sockets[0].getsockname()[1]
+        port = server.server_address[1]
         client = ManagementAPIClient(ManagementClientConfiguration(f"https://localhost:{port}"))
-        assert await client.request("GET", "/health") == {"status": "trusted"}
+        assert client.request("GET", "/health") == {"status": "trusted"}
     finally:
-        server.close()
-        await server.wait_closed()
+        server.shutdown()
+        thread.join()
+        server.server_close()
 
 
 @pytest.mark.skipif(

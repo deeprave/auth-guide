@@ -27,12 +27,14 @@ dependencies = [
     "cryptography>=50.0.2",
     "email-validator>=2.3.0",
     "fastapi>=0.143.0",
-    "httpx>=0.28.1",
+    "httpx==0.29.0",
     "keyring>=25.7.0",
+    "pydantic>=2.14.4",
     "rich>=15.0.0",
+    "tortoise-orm>=1.1.9",
     "tortoise-sqlcipher>=0.5.0",
     "truststore>=0.10.4",
-    "uvicorn>=0.54.0",
+    "uvicorn==0.55.0",
 ]
 
 [project.scripts]

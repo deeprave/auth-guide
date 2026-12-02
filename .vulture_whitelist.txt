@@ -54,3 +54,7 @@ _.pytest_collection_modifyitems
 _.pytest_unconfigure
 _.should_exit
 _.priority
+_.exc_text
+_.do_GET
+_.log_message
+restore_record_factory

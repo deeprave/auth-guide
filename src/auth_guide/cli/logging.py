@@ -14,7 +14,7 @@ from rich.text import Text
 
 from auth_guide.accounts.models import validate_account_email
 from auth_guide.cli.config import CLIConfiguration
-from auth_guide.cli.redaction import get_redaction_function
+from auth_guide.log_redaction import RedactionRules, install_record_redaction, load_rules
 
 TRACE = 5
 logging.addLevelName(TRACE, "TRACE")
@@ -38,14 +38,6 @@ class LoggerWithTrace(logging.Logger):
 logging.setLoggerClass(LoggerWithTrace)
 
 
-class RedactingFormatter(logging.Formatter):
-    """Apply the reserved provider redactor before textual formatting."""
-
-    def format(self, record: logging.LogRecord) -> str:
-        """Format and then apply the current redaction policy."""
-        return get_redaction_function()(super().format(record))
-
-
 class ColouredRichHandler(RichHandler):
     """Render the console message in its level colour without metadata columns."""
 
@@ -56,7 +48,7 @@ class ColouredRichHandler(RichHandler):
         return message_text
 
 
-class AccessLogFormatter(RedactingFormatter):
+class AccessLogFormatter(logging.Formatter):
     """Render a concise, already-sanitised foreground HTTP access record."""
 
     def format(self, record: logging.LogRecord) -> str:
@@ -64,10 +56,10 @@ class AccessLogFormatter(RedactingFormatter):
         if not isinstance(record.args, tuple) or len(record.args) != 5:
             return "UNKNOWN <redacted-target> ?"
         _, method, target, _, status = record.args
-        return f"• {get_redaction_function()(f'{method} {target} {status}')}"
+        return f"• {method} {target} {status}"
 
 
-class ForegroundServerFormatter(RedactingFormatter):
+class ForegroundServerFormatter(logging.Formatter):
     """Prefix foreground server records without changing persistent log output."""
 
     def format(self, record: logging.LogRecord) -> str:
@@ -97,6 +89,15 @@ _uvicorn_logger_states: dict[str, UvicornLoggerState] = {}
 class UvicornAccessFilter(logging.Filter):
     """Remove sensitive request-target values before access records are handled."""
 
+    def __init__(self, rules: RedactionRules | None = None) -> None:
+        """Retain optional substitutions for already-structured access targets."""
+        super().__init__()
+        self._rules = rules
+
+    def configure(self, rules: RedactionRules | None) -> None:
+        """Replace configured target substitutions without replacing this filter."""
+        self._rules = rules
+
     def filter(self, record: logging.LogRecord) -> bool:
         """Sanitise Uvicorn's positional access-record data in place."""
         if not isinstance(record.args, tuple) or len(record.args) != 5:
@@ -105,8 +106,14 @@ class UvicornAccessFilter(logging.Filter):
             return True
 
         client, method, target, version, status = record.args
+        sanitised_client = _sanitise_client(str(client))
         sanitised_target = sanitise_access_target(str(target))
-        record.args = (_sanitise_client(str(client)), method, sanitised_target, version, status)
+        if self._rules is not None and record.levelno != TRACE:
+            sanitised_client = self._rules.apply(sanitised_client)
+            method = self._rules.apply(str(method))
+            sanitised_target = self._rules.apply(sanitised_target)
+            version = self._rules.apply(str(version))
+        record.args = (sanitised_client, method, sanitised_target, version, status)
         return True
 
 
@@ -132,9 +139,9 @@ def _level(level_name: str) -> int:
     return level
 
 
-def _formatter(layout: str) -> RedactingFormatter:
-    """Create a redacting formatter with Guide's timestamp convention."""
-    return RedactingFormatter(layout, datefmt="%Y-%m-%d %H:%M:%S")
+def _formatter(layout: str) -> logging.Formatter:
+    """Create a formatter with Guide's timestamp convention."""
+    return logging.Formatter(layout, datefmt="%Y-%m-%d %H:%M:%S")
 
 
 def sanitise_access_target(target: str) -> str:
@@ -275,15 +282,20 @@ def _console_handler() -> ColouredRichHandler:
     )
 
 
-def ensure_uvicorn_access_policy() -> None:
+def ensure_uvicorn_access_policy() -> UvicornAccessFilter:
     """Prevent a factory-created server from emitting unmanaged access records."""
     access_logger = _uvicorn_logger("uvicorn.access")
     access_logger.propagate = False
-    if not any(isinstance(log_filter, UvicornAccessFilter) for log_filter in access_logger.filters):
-        _add_provider_filter(access_logger, UvicornAccessFilter())
+    access_filter = next(
+        (log_filter for log_filter in access_logger.filters if isinstance(log_filter, UvicornAccessFilter)), None
+    )
+    if access_filter is None:
+        access_filter = UvicornAccessFilter()
+        _add_provider_filter(access_logger, access_filter)
+    return access_filter
 
 
-def _configure_uvicorn_logging(handlers: ProviderHandlers, *, foreground: bool) -> None:
+def _configure_uvicorn_logging(handlers: ProviderHandlers, rules: RedactionRules | None, *, foreground: bool) -> None:
     """Route Uvicorn records through the provider's managed handlers."""
     for name in ("uvicorn", "uvicorn.error", "uvicorn.asgi"):
         uvicorn_logger = _uvicorn_logger(name)
@@ -296,7 +308,7 @@ def _configure_uvicorn_logging(handlers: ProviderHandlers, *, foreground: bool) 
 
     access_logger = _uvicorn_logger("uvicorn.access")
     access_logger.setLevel(TRACE)
-    ensure_uvicorn_access_policy()
+    ensure_uvicorn_access_policy().configure(rules)
     if foreground:
         access_console = _console_handler()
         access_console.setLevel(handlers.console.level)
@@ -309,6 +321,7 @@ def _configure_uvicorn_logging(handlers: ProviderHandlers, *, foreground: bool) 
 def configure_safe_console_logging() -> LoggerWithTrace:
     """Configure safe console diagnostics before configuration is available."""
     logger = get_logger("auth_guide")
+    install_record_redaction(None, bypass_levels=(TRACE,))
     logger.setLevel(TRACE)
     logger.propagate = False
     _clear_managed_handlers()
@@ -328,6 +341,8 @@ def configure_logging(
 ) -> LoggerWithTrace:
     """Replace managed console and persistent handlers for one CLI invocation."""
     logger = configure_safe_console_logging()
+    rules = None if configuration.redactor_file is None else load_rules(configuration.redactor_file)
+    install_record_redaction(rules, bypass_levels=(TRACE,), bypass_record=_uses_structural_access_redaction)
     console = next(handler for handler in logger.handlers if isinstance(handler, ColouredRichHandler))
     if not cli_only and foreground:
         console.setFormatter(ForegroundServerFormatter(configuration.console_log_format))
@@ -354,8 +369,13 @@ def configure_logging(
             console=console,
             persistent=tuple(handler for handler in logger.handlers if handler is not console),
         )
-        _configure_uvicorn_logging(handlers, foreground=foreground)
+        _configure_uvicorn_logging(handlers, rules, foreground=foreground)
     return logger
+
+
+def _uses_structural_access_redaction(record: logging.LogRecord) -> bool:
+    """Preserve Uvicorn's tuple until its established access filter runs."""
+    return record.name == "uvicorn.access"
 
 
 def _syslog_address() -> str:

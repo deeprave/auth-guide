@@ -23,21 +23,21 @@ class LifecycleError(RuntimeError):
 class LifecyclePaths:
     """The server-owned files for one configured provider instance."""
 
-    config_dir: AsyncPath
+    config_dir: Path
     namespace: str = DEFAULT_NAMESPACE
 
     @property
-    def pid(self) -> AsyncPath:
+    def pid(self) -> Path:
         """Return the conventional decimal PID-file location."""
         return self.config_dir / f"{self.namespace}.pid"
 
     @property
-    def metadata(self) -> AsyncPath:
+    def metadata(self) -> Path:
         """Return the additive JSON lifecycle metadata location."""
         return self.config_dir / f"{self.namespace}.meta.json"
 
     @property
-    def lock(self) -> AsyncPath:
+    def lock(self) -> Path:
         """Return the private advisory-lock location."""
         return self.config_dir / f"{self.namespace}.lifecycle.lock"
 
@@ -72,8 +72,8 @@ class LifecycleLock:
 
     async def __aenter__(self) -> "LifecycleLock":
         """Acquire the advisory lock without blocking the event loop."""
-        await self._paths.config_dir.mkdir(parents=True, exist_ok=True)
-        self._stream = await self._paths.lock.open("ab")
+        await AsyncPath(self._paths.config_dir).mkdir(parents=True, exist_ok=True)
+        self._stream = await AsyncPath(self._paths.lock).open("ab")
         descriptor = self._stream.wrapped.fileno()
         while True:
             try:
@@ -106,12 +106,21 @@ def process_is_live(pid: int) -> bool:
 
 async def read_state(paths: LifecyclePaths) -> LifecycleState:
     """Read lifecycle state without repairing or otherwise mutating it."""
-    pid = await _read_pid(paths.pid)
+    pid_document = await _read_document(paths.pid, "ascii")
+    state = state_from_documents(pid_document, None)
+    if state.state in {"stopped", "stale"}:
+        return state
+    return state_from_documents(pid_document, await _read_document(paths.metadata, "utf-8"))
+
+
+def state_from_documents(pid_document: str | None, metadata_document: str | None) -> LifecycleState:
+    """Derive one lifecycle snapshot from the current file contents."""
+    pid = _parse_pid(pid_document)
     if pid is None:
         return LifecycleState("stopped")
     if not process_is_live(pid):
         return LifecycleState("stale", pid=pid)
-    metadata = await _read_metadata(paths.metadata)
+    metadata = _parse_metadata(metadata_document)
     if metadata is None:
         return LifecycleState("starting", pid=pid)
     listen = metadata.get("listen")
@@ -148,17 +157,17 @@ async def mark_ready(paths: LifecyclePaths, listen: str, generation: int) -> Non
 async def end_runtime(paths: LifecyclePaths) -> None:
     """Remove only this server's lifecycle state in safe shutdown order."""
     async with LifecycleLock(paths):
-        pid = await _read_pid(paths.pid)
+        pid = _parse_pid(await _read_document(paths.pid, "ascii"))
         if pid == os.getpid():
             await _unlink_if_present(paths.metadata)
             await _unlink_if_present(paths.pid)
 
 
-async def _read_pid(path: AsyncPath) -> int | None:
-    try:
-        contents = (await path.read_text(encoding="ascii")).strip()
-    except FileNotFoundError:
+def _parse_pid(contents: str | None) -> int | None:
+    """Parse an optional PID document into a valid positive identifier."""
+    if contents is None:
         return None
+    contents = contents.strip()
     try:
         pid = int(contents)
     except ValueError as error:
@@ -168,10 +177,9 @@ async def _read_pid(path: AsyncPath) -> int | None:
     return pid
 
 
-async def _read_metadata(path: AsyncPath) -> dict[str, object] | None:
-    try:
-        contents = await path.read_text(encoding="utf-8")
-    except FileNotFoundError:
+def _parse_metadata(contents: str | None) -> dict[str, object] | None:
+    """Parse an optional metadata document into its object representation."""
+    if contents is None:
         return None
     try:
         value = json.loads(contents)
@@ -182,31 +190,39 @@ async def _read_metadata(path: AsyncPath) -> dict[str, object] | None:
     return value
 
 
-async def _write_pid_exclusively(path: AsyncPath, pid: int) -> None:
+async def _read_document(path: Path, encoding: str) -> str | None:
+    """Read one optional lifecycle document through the server's async boundary."""
     try:
-        async with await path.open("x", encoding="ascii") as stream:
+        return await AsyncPath(path).read_text(encoding=encoding)
+    except FileNotFoundError:
+        return None
+
+
+async def _write_pid_exclusively(path: Path, pid: int) -> None:
+    try:
+        async with await AsyncPath(path).open("x", encoding="ascii") as stream:
             await stream.write(f"{pid}\n")
     except FileExistsError as error:
         raise LifecycleError("auth-guide server is already running") from error
 
 
-async def _write_metadata(path: AsyncPath, *, listen: str, generation: int) -> None:
-    temporary = AsyncPath(f"{path}.tmp-{os.getpid()}")
+async def _write_metadata(path: Path, *, listen: str, generation: int) -> None:
+    temporary = Path(f"{path}.tmp-{os.getpid()}")
     try:
-        async with await temporary.open("x", encoding="utf-8") as stream:
+        async with await AsyncPath(temporary).open("x", encoding="utf-8") as stream:
             await stream.write(json.dumps({"listen": listen, "generation": generation}, sort_keys=True))
-        await temporary.replace(path)
+        await AsyncPath(temporary).replace(path)
     finally:
         await _unlink_if_present(temporary)
 
 
-async def _unlink_if_present(path: AsyncPath) -> None:
+async def _unlink_if_present(path: Path) -> None:
     try:
-        await path.unlink()
+        await AsyncPath(path).unlink()
     except FileNotFoundError:
         return
 
 
-def paths_for(config_dir: str | Path | AsyncPath, namespace: str = DEFAULT_NAMESPACE) -> LifecyclePaths:
+def paths_for(config_dir: str | Path, namespace: str = DEFAULT_NAMESPACE) -> LifecyclePaths:
     """Create lifecycle paths from the provider configuration directory."""
-    return LifecyclePaths(AsyncPath(config_dir), validate_namespace(namespace))
+    return LifecyclePaths(Path(config_dir), validate_namespace(namespace))

@@ -2,22 +2,20 @@
 
 ## Why
 
-The current logging redaction hook is a pass-through formatter and only affects
-provider-owned handlers. Dependency loggers can be enabled independently and
-may disclose account selectors, outbound request URLs, or bound SQL values.
+The current logging redaction hook is an inert formatter scaffold. Operators
+need to add narrowly targeted substitutions for concrete log messages without
+having to modify logging handlers or application code.
 
 ## What Changes
 
-- Replace the inert formatter hook with an idempotent, process-wide
-  `LogRecordFactory` redaction boundary that chains the pre-existing factory.
-- Move HTTP request-target sanitisation into the shared redaction boundary so
-  Uvicorn access records are protected before any handler can receive them.
-- Add dependency-specific structural handling for Uvicorn access records,
-  HTTPX outbound request records, and Tortoise database-client query records.
-- Apply conservative text-level masking for recognised auth-guide credentials,
-  bearer credentials, email addresses, UUIDs, and exception text.
-- Remove the unused `redactor_file` configuration scaffold and the no-op
-  formatter abstraction.
+- Activate `redactor_file` as an optional, config-relative, line-oriented
+  substitution-rules file.
+- Apply configured substitutions through an idempotent process-wide
+  `LogRecordFactory` boundary before standard handlers can format a record.
+- Preserve pass-through behaviour when no rules file is configured, and exempt
+  TRACE records from configured substitutions.
+- Replace the inert formatter abstraction without changing the established
+  Uvicorn access-target policy.
 
 ## Capabilities
 
@@ -34,7 +32,7 @@ None.
 
 - Affects `auth_guide.cli.redaction`, logging setup, and Uvicorn access-log
   integration.
-- Affects emitted diagnostics from HTTPX, HTTPcore, Tortoise/Tortoise-SQLCipher,
-  keyring, and Uvicorn when those libraries log in the provider process.
-- No HTTP API, account-storage, token, or configuration compatibility change is
-  intended beyond removing the unused `redactor_file` scaffold.
+- Affects any non-TRACE standard logging record emitted in the provider process
+  when an operator configures a rules file.
+- `auth_guide.log_redaction` is deliberately independent of CLI configuration
+  so it can be extracted into mcp-guide without application coupling.
