@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.0 - 2026-12-05
+
+- Maintenance release; dependency updates.
+
 ## v0.6.0 - 2026-11-13
 
 ### Breaking changes
