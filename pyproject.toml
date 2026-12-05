@@ -1,6 +1,6 @@
 [project]
 name = "auth-guide"
-version = "0.7.0"
+version = "0.7.1"
 description = "Local account and bearer-token service for mcp-guide"
 readme = "README.md"
 license = "MIT"

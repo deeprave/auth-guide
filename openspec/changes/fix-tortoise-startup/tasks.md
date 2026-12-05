@@ -1,0 +1,5 @@
+# Tasks
+
+## 1. Runtime startup
+
+- [x] 1.1 Make ordinary account-store startup fully initialise Tortoise query metadata for an existing, migration-ready provider without creating a database or applying migrations.

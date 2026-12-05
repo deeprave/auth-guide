@@ -355,7 +355,12 @@ async def test_background_commands_manage_one_real_detached_runtime(tmp_path, mo
 
         async with httpx.AsyncClient(verify=trusted_context) as client:
             response = await client.get(f"https://127.0.0.1:{port}/openapi.json")
+            authenticated = await client.post(
+                f"https://127.0.0.1:{port}/v1/authenticate",
+                headers={"Authorization": f"Bearer {credentials.token}"},
+            )
         assert response.status_code == 200
+        assert authenticated.status_code == 200
         log_contents = await AsyncPath(log_file).read_text(encoding="utf-8")
         assert credentials.token not in log_contents
         assert "administrator@example.com" not in log_contents
