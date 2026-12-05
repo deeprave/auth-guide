@@ -93,7 +93,6 @@ class AccountStore:
         try:
             await Tortoise.init(
                 config=self._tortoise_config(),
-                init_connections=False,
                 _enable_global_fallback=True,
             )
             self._started = True

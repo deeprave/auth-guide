@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.7.1 - 2026-12-05
+
+- Fix regression due to unexpected startup changes in tortoise-orm v1.1.9.
+
 ## v0.7.0 - 2026-12-05
 
 - Maintenance release; dependency updates.
