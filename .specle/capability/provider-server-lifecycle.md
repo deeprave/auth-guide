@@ -223,3 +223,11 @@ stop with its runtime generation and restart with a reloaded generation.
 ### Scenario: The provider reloads
 - **WHEN** a runtime generation stops and a new generation starts
 - **THEN** the previous cleanup task stops and the new generation owns its cleanup task
+
+## Requirement: Email verification cleanup lifecycle
+
+The provider runtime SHALL own an asynchronous task that removes expired email verification records. The task SHALL stop with its runtime generation and restart with a reloaded generation.
+
+### Scenario: A verification nonce expires
+- **WHEN** the provider's cleanup runs after its expiry
+- **THEN** the expired verification record is deleted

@@ -17,6 +17,7 @@ from uvicorn import Server
 
 from auth_guide.accounts import AccountStore, AccountStoreError
 from auth_guide.accounts.sessions import SessionService
+from auth_guide.accounts.verification import EmailVerificationService
 from auth_guide.certificate_operations import CertificateOperations
 from auth_guide.email_delivery import EmailDelivery, resolve_smtp_configuration
 from auth_guide.management_api import create_management_application, create_management_server
@@ -159,7 +160,7 @@ class ProviderServerRuntime:
                     LocalCertificateAuthority(self._settings.config_dir, secrets, certificate_operations) as authority,
                 ):
                     store = AccountStore(self._settings.config_dir, secrets)
-                    cleanup_task = None
+                    cleanup_tasks = []
                     try:
                         await store.start()
                         if await store.migration_required():
@@ -168,11 +169,19 @@ class ProviderServerRuntime:
                             timedelta(seconds=getattr(configuration, "session_access_seconds", 86400)),
                             timedelta(seconds=getattr(configuration, "session_refresh_seconds", 129600)),
                         )
-                        cleanup_task = asyncio.create_task(sessions.run_cleanup())
-                        application = create_management_application(store, sessions)
-                        application.state.email_delivery = await create_email_delivery(
+                        cleanup_tasks.append(asyncio.create_task(sessions.run_cleanup()))
+                        delivery = await create_email_delivery(
                             getattr(configuration, "smtp", None), secrets, certificate_operations
                         )
+                        verification = EmailVerificationService(
+                            delivery, getattr(configuration, "verification_public_url", None)
+                        )
+                        cleanup_tasks.append(asyncio.create_task(verification.run_cleanup()))
+                        application = create_management_application(
+                            store, sessions, verification, getattr(configuration, "login_url", None)
+                        )
+                        application.state.email_delivery = delivery
+                        application.state.email_verification = verification
                         server = await create_management_server(
                             application,
                             authority,
@@ -194,8 +203,9 @@ class ProviderServerRuntime:
                             server.should_exit = True
                         await self._wait_for_server_exit(server, serving)
                     finally:
-                        if cleanup_task is not None:
+                        for cleanup_task in cleanup_tasks:
                             cleanup_task.cancel()
+                        for cleanup_task in cleanup_tasks:
                             with suppress(asyncio.CancelledError):
                                 await cleanup_task
                         await store.aclose()

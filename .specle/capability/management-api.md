@@ -70,3 +70,11 @@ Existing email validation and normalisation rules remain in force.
 ### Scenario: Account state is read
 - **WHEN** an authorised caller reads an account
 - **THEN** the response includes whether the current email is verified
+
+## Requirement: Email verification link hand-off
+
+The provider SHALL expose a safe unauthenticated HTTPS GET that transfers the verification code in a short-lived, browser-readable secure cookie and redirects to the configured HTTPS login page on the same hostname without consuming the code or changing account state. HTTP login URLs, including localhost, SHALL be rejected. The redirect SHALL omit the code and account details and use no-store and no-referrer protections. Administrator account creation SHALL NOT automatically send verification mail.
+
+### Scenario: An automated client follows the verification link
+- **WHEN** a client follows the verification GET without submitting a password login
+- **THEN** the account remains unverified and the code remains usable
