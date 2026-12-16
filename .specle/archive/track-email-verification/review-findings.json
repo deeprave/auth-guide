@@ -1,0 +1,133 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797404726,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:0b59926253237bf5e129160e34d74a315b92e6beb5c175043b748667f3d48ba2"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797405331,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:60939bb8b85545f5df739e27edceda7ffaafe7e4af7456ecf1a7a1fbb0f2b971",
+      "outcome": "approve"
+    },
+    {
+      "id": "sourcery-pr44-ede9d47",
+      "system": "github",
+      "kind": "pull-request-review",
+      "url": "https://github.com/deeprave/auth-guide/pull/44",
+      "revision": "ede9d47d628184a699cb2c26ff47593f5948d430",
+      "reviewed_at": 1797405789
+    }
+  ],
+  "items": [
+    {
+      "id": "IR-1",
+      "source_id": "independent-review-1",
+      "severity": "P4",
+      "description": "Public management API tests do not cover verified and unverified account creation or adding guide:admin to an existing unverified account.",
+      "evidence": [
+        ".specle/specs/track-email-verification/requirements.md:7",
+        "tests/test_account_store.py:263",
+        "tests/test_sessions.py:447"
+      ],
+      "analysis": "Store-level coverage exercises creation and subsequent grants; the account API test covers self-service read and email updates but not those management operations.",
+      "recommendation": "Add management API tests covering administrator and non-administrator creation and later grant changes, including returned and persisted verification state.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted management API tests covering account creation and later administrator grant changes.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "track-email-verification"
+      },
+      "outcome": "Management API creation and grant-change behaviour is tested against encrypted persistence and independently approved."
+    },
+    {
+      "id": "SC-1",
+      "source_id": "sourcery-pr44-ede9d47",
+      "severity": "P3",
+      "description": "Bulk account email updates bypass verification reset and model validation.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/44#discussion_r4942148312",
+        "src/auth_guide/accounts/models.py:33",
+        "src/auth_guide/accounts/models.py:116"
+      ],
+      "analysis": "AccountQuerySet explicitly exposes bulk update methods that warn they bypass save; no current application call sites use them to change email. Such a write can leave email_verified true for a different address and bypass existing normalisation.",
+      "recommendation": "Determine whether bulk account email updates are a supported interface before adding restrictions.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Bulk operations are responsible for any necessary verification handling; normal single-account saves handle email changes and are the typical path."
+    },
+    {
+      "id": "SC-2",
+      "source_id": "sourcery-pr44-ede9d47",
+      "severity": "P3",
+      "description": "Older provider versions can write incorrect verification state against the migrated database.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/44#discussion_r4942148328",
+        "https://github.com/deeprave/auth-guide/pull/43#discussion_r4941494219"
+      ],
+      "analysis": "Requires an older provider to write against a database migrated to a newer version; the user previously rejected that deployment scenario.",
+      "recommendation": "Decline consistently with the earlier identical deployment boundary.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "The user previously declined the same older-provider/newer-database scenario: rollback against a newer database and concurrent provider processes sharing a database are unsupported."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797405331,
+      "source_ids": [
+        "independent-review-1",
+        "independent-review-2"
+      ],
+      "item_ids": [
+        "IR-1"
+      ],
+      "counts": {
+        "total": 1,
+        "accepted": 1,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 1,
+        "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797406317,
+      "source_ids": [
+        "sourcery-pr44-ede9d47"
+      ],
+      "item_ids": [
+        "SC-1",
+        "SC-2"
+      ],
+      "counts": {
+        "total": 2,
+        "accepted": 0,
+        "varied": 0,
+        "no_action": 2,
+        "dispatched": 0,
+        "completed": 0,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
+}

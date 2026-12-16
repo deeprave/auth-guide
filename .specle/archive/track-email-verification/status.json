@@ -1,0 +1,36 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "complete",
+  "created_at": 1797391231,
+  "activated_at": 1797404077,
+  "progress": {
+    "tasks_completed": 5,
+    "tasks_total": 5
+  },
+  "verification": {
+    "status": "pass",
+    "note": "Python 3.12\u20133.15 suites passed; final test-data change passed its focused test and configured hooks."
+  },
+  "review": {
+    "status": "resolved",
+    "findings": 0,
+    "note": "PR review dispositions recorded; both threads resolved."
+  },
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/44",
+    "head_branch": "feature/UT-465-track-email-verification",
+    "target_branch": "main",
+    "commit": "ede9d47d628184a699cb2c26ff47593f5948d430",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/44",
+      "head_branch": "feature/UT-465-track-email-verification",
+      "target_branch": "main"
+    }
+  },
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797406317,
+  "revision_note": "IR-1: add public management API coverage for creation and grant changes.",
+  "archived_at": 1797406327
+}

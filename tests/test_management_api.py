@@ -776,3 +776,51 @@ async def test_token_creation_distinguishes_missing_and_inactive_uuid_targets(ma
     assert missing.json()["detail"] == "Account does not exist"
     assert inactive_response.status_code == 404
     assert inactive_response.json()["detail"] == "Active account does not exist"
+
+
+@pytest.mark.anyio
+async def test_account_api_verification_at_creation_and_later_grant_change(tmp_path) -> None:
+    """Creation and later grant updates expose and persist distinct verification states."""
+    from secrets import token_urlsafe
+
+    test_password = token_urlsafe(18)
+    async with PlatformSecretProvider("management-api-test", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            manager = AccountRecord(email="manager@example.com", grants=[Grant.ACCOUNTS_MANAGE])
+            await store.create_account(manager, "a sufficiently long password")
+            token = await generate_account_token()
+            await AccountTokenRecord.create(
+                account=manager, label="manager", verifier=token.verifier, scopes=[Grant.ACCOUNTS_MANAGE]
+            )
+            headers = {"Authorization": f"Bearer {token.raw_value}"}
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=create_management_application(store)), base_url="https://example.test"
+            ) as client:
+                administrator = await client.post(
+                    "/v1/accounts",
+                    headers=headers,
+                    json={
+                        "email": "new-admin@example.com",
+                        "password": test_password,
+                        "grants": ["guide:admin"],
+                    },
+                )
+                member = await client.post(
+                    "/v1/accounts",
+                    headers=headers,
+                    json={"email": "member@example.com", "password": test_password, "grants": []},
+                )
+                assert administrator.status_code == 201 and administrator.json()["email_verified"] is True
+                assert member.status_code == 201 and member.json()["email_verified"] is False
+                member_id = member.json()["id"]
+                promoted = await client.patch(
+                    f"/v1/accounts/{member_id}", headers=headers, json={"add_grants": ["guide:admin"]}
+                )
+                assert promoted.status_code == 200 and promoted.json()["email_verified"] is False
+                assert "guide:admin" in promoted.json()["grants"]
+            assert (await AccountRecord.get(id=administrator.json()["id"])).email_verified is True
+            assert (await AccountRecord.get(id=member_id)).email_verified is False
+        finally:
+            await store.aclose()

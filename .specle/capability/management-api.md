@@ -60,3 +60,13 @@ SHALL NOT expose a public session-creation operation.
 ### Scenario: A refresh credential is used concurrently
 - **WHEN** the same refresh credential is presented concurrently
 - **THEN** at most one rotation succeeds and reuse revokes the session
+
+## Requirement: Account email verification state
+
+Account responses SHALL include the verification state of the current email.
+Account request models SHALL NOT allow clients to set verification directly.
+Existing email validation and normalisation rules remain in force.
+
+### Scenario: Account state is read
+- **WHEN** an authorised caller reads an account
+- **THEN** the response includes whether the current email is verified

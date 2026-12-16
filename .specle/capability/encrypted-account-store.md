@@ -63,3 +63,19 @@ used by this reference provider or its administration CLI.
 ### Scenario: Provider maintenance is requested
 - **WHEN** an operator uses the reference provider or its administration CLI
 - **THEN** backup, restore, and database-key rotation are not offered
+
+## Requirement: Email verification state
+
+The store SHALL persist verification state for the current email. Accounts
+created with `guide:admin` and existing accounts holding that grant at migration
+SHALL start verified; other accounts SHALL default to unverified. Adding the
+grant later SHALL NOT verify an email. Changing the stored normalised email
+SHALL clear verification atomically; an unchanged value preserves it.
+
+### Scenario: An existing administrator is migrated
+- **WHEN** an existing account holds `guide:admin` at migration
+- **THEN** its current email is marked verified
+
+### Scenario: An email changes
+- **WHEN** the stored normalised email changes
+- **THEN** its verification state is cleared
