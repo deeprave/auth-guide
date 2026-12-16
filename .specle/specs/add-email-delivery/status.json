@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "approved",
+  "status": "committed",
   "created_at": 1797391231,
   "activated_at": 1797408517,
   "progress": {
@@ -21,10 +21,10 @@
     "reference": "https://github.com/deeprave/auth-guide/pull/46",
     "head_branch": "feature/UT-467-add-email-delivery",
     "target_branch": "main",
-    "commit": "cebee87af4cc426ea2a38f8e6a7d26303d1a5254"
+    "commit": "e664a70554aec25eab2e27aa9afcce9c493a9339"
   },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797417391,
+  "updated_at": 1797418639,
   "revision_note": "SC-2, SC-5 and SC-8: protect provider keys, distinguish uncertain delivery and support typed SMTP keyring references."
 }
