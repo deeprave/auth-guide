@@ -21,6 +21,7 @@ username = { keyring = "smtp-username" }
 password = { keyring = "smtp-password" }
 """)
     smtp = resolve_configuration(config).smtp
+    assert smtp is not None
     assert smtp.host == SecretReference("smtp-host")
     assert smtp.sender == "service@example.com"
     assert smtp.password == SecretReference("smtp-password")
