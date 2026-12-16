@@ -1,0 +1,28 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "complete",
+  "created_at": 1797388401,
+  "activated_at": null,
+  "progress": {
+    "tasks_completed": 10,
+    "tasks_total": 10,
+    "source": "OpenSpec task list"
+  },
+  "verification": {
+    "status": "not-run",
+    "note": "OpenSpec evidence has not been independently reassessed during conversion."
+  },
+  "review": {
+    "status": "not-run"
+  },
+  "delivery": null,
+  "relationships": [],
+  "dependencies": [],
+  "import": {
+    "source": "OpenSpec",
+    "source_path": "openspec/changes/archive/2026-10-08-add-local-tls-authority",
+    "note": "Imported history; timestamps describe conversion, not original lifecycle events."
+  },
+  "archived_at": 1797388401
+}

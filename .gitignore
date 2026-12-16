@@ -44,6 +44,3 @@ Thumbs.db
 .codex/
 .cursor/
 .kiro/
-.agents/
-!.agents/skills/
-!.agents/knowledge/

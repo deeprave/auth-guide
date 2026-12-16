@@ -61,3 +61,7 @@ After each significant milestone, update `.todo/context.json` with concise
 current handover context: workflow phase, issue status, completed work,
 remaining work, blockers, and immediate next action. Remove entries that are
 no longer relevant.
+
+Read `.agents/AGENTS.md` for the project agent workflow.
+
+Store architecture decision records in `.specle/adr/`.

@@ -1,0 +1,29 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "cancelled",
+  "created_at": 1797388401,
+  "activated_at": null,
+  "progress": {
+    "tasks_completed": 0,
+    "tasks_total": 4,
+    "source": "OpenSpec task list"
+  },
+  "verification": {
+    "status": "not-run",
+    "note": "OpenSpec evidence has not been independently reassessed during conversion."
+  },
+  "review": {
+    "status": "not-run"
+  },
+  "delivery": null,
+  "relationships": [],
+  "dependencies": [],
+  "import": {
+    "source": "OpenSpec",
+    "source_path": "openspec/changes/archive/2026-10-10-add-oidc-issuer",
+    "note": "Imported history; timestamps describe conversion, not original lifecycle events."
+  },
+  "updated_at": 1797388600,
+  "cancelled_at": 1797388600
+}
