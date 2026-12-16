@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "approved",
+  "status": "committed",
   "created_at": 1797391231,
   "activated_at": 1797393527,
   "progress": {
@@ -17,9 +17,14 @@
     "findings": 0,
     "note": "Independent review approved; 2AX-1 and IR-2 resolved."
   },
-  "delivery": null,
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/43",
+    "head_branch": "feature/UT-464-define-sessions",
+    "target_branch": "main",
+    "commit": "e00fd9d1caf80a8bbe12d74965a3852ea95e2955"
+  },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797400630,
+  "updated_at": 1797400679,
   "revision_note": "IR-2: prioritise 401 for a non-string refresh credential alongside other validation errors."
 }
