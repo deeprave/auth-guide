@@ -2,9 +2,10 @@
 
 import secrets
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from hashlib import sha256
 
-from auth_guide.accounts.models import AccountTokenRecord
+from auth_guide.accounts.models import AccountTokenRecord, SessionRecord
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,11 @@ async def resolve_account_token(raw_value: str) -> AccountTokenRecord | None:
     token = await AccountTokenRecord.all().select_related("account").get_or_none(verifier=hash_account_token(raw_value))
     if token is None or not token.account.is_active:
         return None
+    if token.session_bound:
+        session = await SessionRecord.get_or_none(account_token_id=token.id, account_id=token.account.id, revoked=False)
+        if session is None or session.access_expires_at <= datetime.now(timezone.utc):
+            return None
+        token.scopes = list(token.account.grants)
     return token
 
 

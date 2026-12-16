@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from datetime import datetime, timezone
 from enum import StrEnum
 from typing import Any
+from uuid import UUID
 
 from email_validator import EmailNotValidError, validate_email
 from tortoise import fields
@@ -126,6 +127,7 @@ class AccountTokenRecord(Model):
     id = fields.UUIDField(primary_key=True)
     account = fields.ForeignKeyField("accounts.AccountRecord", related_name="tokens", on_delete=fields.CASCADE)
     label = fields.TextField()
+    session_bound = fields.BooleanField(default=False)
     verifier = fields.CharField(max_length=64, unique=True)
     scopes = fields.JSONField()
     created_at = fields.DatetimeField(auto_now_add=True)
@@ -175,6 +177,40 @@ def validate_account_email(email: str) -> str:
 
 class AccountExpiryTimezoneError(ValueError):
     """Raised when an account expiry omits its required timezone."""
+
+
+class SessionRecord(Model):
+    """An account-bound session holding only credential verifiers."""
+
+    account_id: UUID
+    account_token_id: UUID | None
+
+    id = fields.UUIDField(primary_key=True)
+    account = fields.ForeignKeyField("accounts.AccountRecord", related_name="sessions", on_delete=fields.CASCADE)
+    account_token = fields.OneToOneField(
+        "accounts.AccountTokenRecord", related_name="session", null=True, on_delete=fields.SET_NULL
+    )
+    access_verifier = fields.CharField(max_length=64, unique=True)
+    refresh_verifier = fields.CharField(max_length=64, unique=True)
+    access_expires_at = fields.DatetimeField()
+    refresh_expires_at = fields.DatetimeField()
+    revoked = fields.BooleanField(default=False)
+
+    class Meta:  # ty: ignore
+        table = "sessions"
+
+
+class UsedRefreshRecord(Model):
+    """A used verifier retained to detect session refresh replay."""
+
+    session_id: UUID
+
+    id = fields.UUIDField(primary_key=True)
+    session = fields.ForeignKeyField("accounts.SessionRecord", related_name="used_refreshes", on_delete=fields.CASCADE)
+    verifier = fields.CharField(max_length=64, unique=True)
+
+    class Meta:  # ty: ignore
+        table = "used_refresh_tokens"
 
 
 async def normalise_account_email(email: str) -> dict[str, str]:

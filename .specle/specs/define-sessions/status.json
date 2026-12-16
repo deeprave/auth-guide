@@ -1,0 +1,25 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "approved",
+  "created_at": 1797391231,
+  "activated_at": 1797393527,
+  "progress": {
+    "tasks_completed": 8,
+    "tasks_total": 8
+  },
+  "verification": {
+    "status": "pass",
+    "note": "Python 3.12\u20133.15 full suites and configured quality gates passed."
+  },
+  "review": {
+    "status": "resolved",
+    "findings": 0,
+    "note": "Independent review approved; 2AX-1 and IR-2 resolved."
+  },
+  "delivery": null,
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797400630,
+  "revision_note": "IR-2: prioritise 401 for a non-string refresh credential alongside other validation errors."
+}

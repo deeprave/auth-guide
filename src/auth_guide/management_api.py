@@ -5,7 +5,10 @@ from datetime import datetime, timezone
 from typing import Annotated, Self
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Security, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, Security, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from tortoise.exceptions import IntegrityError
@@ -21,6 +24,7 @@ from auth_guide.accounts import (
     resolve_account_token,
 )
 from auth_guide.accounts.models import AccountExpiryTimezoneError, normalise_account_email
+from auth_guide.accounts.sessions import SessionService
 from auth_guide.tls import LocalCertificateAuthority
 
 
@@ -54,6 +58,12 @@ class RequestModel(BaseModel):
     """Reject fields outside the provider's public management contract."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class SessionRefreshRequest(RequestModel):
+    """A refresh credential supplied outside URLs."""
+
+    refresh_token: str
 
 
 class TokenCreationRequest(RequestModel):
@@ -163,7 +173,9 @@ def token_response(token: AccountTokenRecord) -> TokenResponse:
     )
 
 
-def create_management_application(account_store: AccountStore | None = None) -> FastAPI:
+def create_management_application(
+    account_store: AccountStore | None = None, session_service: SessionService | None = None
+) -> FastAPI:
     """Create the provider's versioned management API application."""
     application = FastAPI(
         title="auth-guide management API",
@@ -171,6 +183,17 @@ def create_management_application(account_store: AccountStore | None = None) -> 
         docs_url=None,
         redoc_url=None,
     )
+
+    @application.exception_handler(RequestValidationError)
+    async def handle_validation_error(request: Request, exc: RequestValidationError) -> Response:
+        if request.url.path == "/v1/sessions/refresh":
+            errors = exc.errors()
+            if any(error["loc"] == ("body", "refresh_token") and error["type"] == "string_type" for error in errors):
+                return JSONResponse(status_code=401, content={"detail": "Session is invalid"})
+            return JSONResponse(status_code=422, content={"detail": "Invalid refresh request"})
+        return await request_validation_exception_handler(request, exc)
+
+    sessions = session_service or SessionService()
 
     async def require_principal(
         credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],
@@ -222,6 +245,52 @@ def create_management_application(account_store: AccountStore | None = None) -> 
         """Return the minimal Guide-facing decision for one valid bearer."""
         scopes = ["admin"] if principal.account.has_grant(Grant.GUIDE_ADMIN) else []
         return GuideAuthenticationResponse(account_id=principal.account.id, scopes=scopes)
+
+    @application.get("/v1/sessions/me")
+    async def inspect_session(
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],
+    ) -> dict:
+        session = (
+            await sessions.resolve_access(credentials.credentials)
+            if credentials and credentials.scheme.lower() == "bearer"
+            else None
+        )
+        if session is None or session.account_token is None:
+            raise HTTPException(status_code=401, detail="Session is invalid", headers={"WWW-Authenticate": "Bearer"})
+        return {
+            "account_id": str(session.account.id),
+            "grants": list(session.account.grants),
+            "access_expires_at": session.access_expires_at,
+            "refresh_expires_at": session.refresh_expires_at,
+        }
+
+    @application.post("/v1/sessions/refresh")
+    async def refresh_session(request: SessionRefreshRequest, response: Response) -> dict:
+        result = await sessions.refresh(request.refresh_token)
+        if result is None:
+            raise HTTPException(status_code=401, detail="Session is invalid")
+        response.headers["Cache-Control"] = "no-store"
+        return {
+            "access_token": result.access_token,
+            "refresh_token": result.refresh_token,
+            "account_token": result.account_token,
+            "access_expires_at": result.access_expires_at,
+            "refresh_expires_at": result.refresh_expires_at,
+        }
+
+    @application.delete("/v1/sessions/me", status_code=204)
+    async def logout_session(
+        credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],
+    ) -> Response:
+        session = (
+            await sessions.resolve_access(credentials.credentials)
+            if credentials and credentials.scheme.lower() == "bearer"
+            else None
+        )
+        if session is None:
+            raise HTTPException(status_code=401, detail="Session is invalid", headers={"WWW-Authenticate": "Bearer"})
+        await sessions.revoke(session)
+        return Response(status_code=204)
 
     @application.get("/v1/accounts/me", response_model=AccountResponse)
     async def read_own_account(

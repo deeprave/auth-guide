@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import signal
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
+from datetime import timedelta
 from importlib.metadata import version
 from pathlib import Path
 from typing import Protocol, cast
@@ -14,6 +16,7 @@ from urllib.parse import urlsplit
 from uvicorn import Server
 
 from auth_guide.accounts import AccountStore, AccountStoreError
+from auth_guide.accounts.sessions import SessionService
 from auth_guide.management_api import create_management_application, create_management_server
 from auth_guide.secrets import PlatformSecretProvider, SecretProviderError
 from auth_guide.server.lifecycle import begin_runtime, end_runtime, mark_ready, paths_for
@@ -137,12 +140,18 @@ class ProviderServerRuntime:
             async with PlatformSecretProvider(self._settings.namespace) as secrets:
                 async with LocalCertificateAuthority(self._settings.config_dir, secrets) as authority:
                     store = AccountStore(self._settings.config_dir, secrets)
+                    cleanup_task = None
                     try:
                         await store.start()
                         if await store.migration_required():
                             raise ServerRuntimeError("Account store migration is required")
+                        sessions = SessionService(
+                            timedelta(seconds=getattr(configuration, "session_access_seconds", 86400)),
+                            timedelta(seconds=getattr(configuration, "session_refresh_seconds", 129600)),
+                        )
+                        cleanup_task = asyncio.create_task(sessions.run_cleanup())
                         server = await create_management_server(
-                            create_management_application(store),
+                            create_management_application(store, sessions),
                             authority,
                             host=host,
                             port=port,
@@ -162,6 +171,10 @@ class ProviderServerRuntime:
                             server.should_exit = True
                         await self._wait_for_server_exit(server, serving)
                     finally:
+                        if cleanup_task is not None:
+                            cleanup_task.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await cleanup_task
                         await store.aclose()
         except (
             AccountStoreError,

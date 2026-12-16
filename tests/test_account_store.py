@@ -187,3 +187,22 @@ async def test_initialise_refuses_to_replace_an_existing_database(tmp_path) -> N
 
         with pytest.raises(AccountStoreError, match="database already exists"):
             await store.initialise()
+
+
+@pytest.mark.anyio
+async def test_sessions_persist_in_migrated_encrypted_account_store(tmp_path) -> None:
+    """The session migration creates usable records in the actual encrypted store."""
+    from auth_guide.accounts.sessions import SessionService
+
+    async with PlatformSecretProvider("account-store", MemoryKeyring()) as secrets:
+        store = AccountStore(Path(tmp_path), secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(id=uuid4(), email="member@example.com", grants=[])
+            await store.create_account(account, "a sufficiently long password")
+            service = SessionService()
+            issued = await service.create(account)
+            assert await service.resolve_access(issued.access_token) is not None
+            assert await service.refresh(issued.refresh_token) is not None
+        finally:
+            await store.aclose()

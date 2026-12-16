@@ -58,3 +58,9 @@ _.exc_text
 _.do_GET
 _.log_message
 restore_record_factory
+_.dependencies
+_.inspect_session
+_.refresh_session
+_.logout_session
+_.database
+_.handle_validation_error

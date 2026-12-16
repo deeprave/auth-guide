@@ -45,6 +45,14 @@ s|(?i)authorization:\s*bearer\s+[^\s,;]+|authorization: Bearer ***|g
 
 Rules should be added for observed log messages and accompanied by a regression test. TRACE records deliberately bypass configured substitutions for developer debugging; do not enable TRACE in production.
 
+## Provider sessions
+
+The provider supports internal session creation for authenticated accounts; it does not expose an HTTP session-creation endpoint. The separate password-login integration is not yet provided. Access and refresh lifetimes are configured in the provider TOML as positive integer `session_access_seconds` and `session_refresh_seconds`, defaulting to 86400 (24 hours) and 129600 (36 hours).
+
+A session includes a session access token, refresh token and session-specific account token. Use the account token as the bearer for management API calls. Use the session access token as the bearer for `GET /v1/sessions/me` and `DELETE /v1/sessions/me`; submit the refresh token as `{"refresh_token": "..."}` to `POST /v1/sessions/refresh`. Refresh returns replacement credentials and revokes the previous session-specific account token. Reusing a consumed refresh token revokes the entire session, so clients must coordinate refresh attempts and sign in again after a failed or repeated refresh. Responses containing credentials use `Cache-Control: no-store`.
+
+Expired session records are cleaned up automatically; validity is checked on every request regardless of cleanup timing. User-generated account tokens retain their independent lifecycle. Never put credentials in URLs or logs.
+
 ## Running the local provider
 
 The local HTTPS provider is operated with `auth-guide server`. First create any optional configuration scaffold, initialise the local certificate authority, and create the first administrator. `init` displays the initial password and bearer token once, so run it from a terminal and store those credentials safely.

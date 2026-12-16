@@ -1,0 +1,168 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797399854,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:ccec9706b833ad2d3383b797c12e8c304d94704b7841d161ca3ebcdada10189d"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797400061,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:5f9ecddb1560660cdf26ce2985f4ae50ba8b8d262514c213812350f1ed181169",
+      "outcome": "approve"
+    },
+    {
+      "id": "two-axis-review-1",
+      "system": "local",
+      "kind": "two-axis-spec-review",
+      "reviewed_at": 1797400261,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:072fabdc2848a09b473aae5fc780d5677af4d485365cad0b75635085e91b3987"
+    },
+    {
+      "id": "independent-review-3",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797400440,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:528049e5e97f5d7de513a9dc99e5a6d27b6c4f1fb8e2256da52400c7133f91a3"
+    },
+    {
+      "id": "independent-review-4",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797400630,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:cc80daf65a5362ec286b9a0c8d75447cbca9ebc4c2f52988a4639819c0377bd4",
+      "outcome": "approve"
+    }
+  ],
+  "items": [
+    {
+      "id": "IR-1",
+      "source_id": "independent-review-1",
+      "severity": "P3",
+      "description": "Session runtime reload and cleanup shutdown/restart lack the claimed session-specific behavioural test coverage.",
+      "evidence": [
+        ".specle/specs/define-sessions/tasks.md:21",
+        "tests/test_config_paths.py:42",
+        "tests/test_sessions.py:247",
+        "tests/test_server_lifecycle.py:309"
+      ],
+      "analysis": "Configuration resolution and the cleanup worker are tested separately; existing server restart tests do not demonstrate session lifetimes, persisted sessions and cleanup task ownership across runtime generations.",
+      "recommendation": "Add a behavioural runtime reload or restart test covering session lifetime configuration, persisted sessions and cleanup task lifecycle.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted the missing session runtime lifecycle test coverage.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "define-sessions"
+      },
+      "outcome": "Runtime reload, session persistence and cleanup ownership are covered by an HTTPS runtime test; independent re-review approved."
+    },
+    {
+      "id": "2AX-1",
+      "source_id": "two-axis-review-1",
+      "severity": "P4",
+      "description": "A refresh request with a non-string refresh_token receives 422; the design requires 401 for malformed credentials.",
+      "evidence": [
+        ".specle/specs/define-sessions/design.md:48",
+        "src/auth_guide/management_api.py:187",
+        "src/auth_guide/management_api.py:264",
+        "tests/test_sessions.py:364"
+      ],
+      "analysis": "The validation handler rejects invalid request body types with 422 before credential validation; malformed string credentials reach the service and receive 401. The design does not explicitly state whether an invalid JSON field type is a malformed credential or a malformed request.",
+      "recommendation": "Treat wrong-type input as a malformed request and retain 422; malformed string credentials already return 401. Clarify the contract if the user prefers a uniform 401.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted the finding; clarify the refresh error contract to return 401 for a wrong-type refresh credential.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "define-sessions"
+      },
+      "outcome": "Generic 401 for non-string refresh credentials, including combined validation errors, verified and independently approved."
+    },
+    {
+      "id": "IR-2",
+      "source_id": "independent-review-3",
+      "severity": "P4",
+      "description": "A non-string refresh credential combined with another request validation error receives 422 instead of the specified generic 401.",
+      "evidence": [
+        "src/auth_guide/management_api.py:191",
+        ".specle/specs/define-sessions/requirements.md:6"
+      ],
+      "analysis": "The handler only recognises the non-string credential when it is the sole validation error; an extra field changes the result to 422.",
+      "recommendation": "Prioritise the refresh credential type error when other request errors also occur and test the combined case.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted prioritising the non-string credential error when other validation errors are present.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "define-sessions"
+      },
+      "outcome": "Generic 401 for non-string refresh credentials, including combined validation errors, verified and independently approved."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797400061,
+      "source_ids": [
+        "independent-review-1",
+        "independent-review-2"
+      ],
+      "item_ids": [
+        "IR-1"
+      ],
+      "counts": {
+        "total": 1,
+        "accepted": 1,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 1,
+        "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797400630,
+      "source_ids": [
+        "two-axis-review-1",
+        "independent-review-3",
+        "independent-review-4"
+      ],
+      "item_ids": [
+        "2AX-1",
+        "IR-2"
+      ],
+      "counts": {
+        "total": 2,
+        "accepted": 2,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 2,
+        "completed": 2,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
+}
