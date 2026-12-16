@@ -220,7 +220,8 @@ def test_tls_delivery_validates_server_certificate(tmp_path, monkeypatch, mode, 
         monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path / "absent"))
         monkeypatch.setattr(delivery, "platform_name", "linux")
     if certificate_case not in ("untrusted-system", "untrusted-env", "system-trusted-env"):
-        monkeypatch.setattr(delivery.truststore, "SSLContext", lambda _protocol: client_tls)
+        monkeypatch.setattr(delivery, "platform_name", "linux")
+        monkeypatch.setattr(delivery, "_system_trust_context", lambda: client_tls)
 
     async def exercise():
         accepted = []
