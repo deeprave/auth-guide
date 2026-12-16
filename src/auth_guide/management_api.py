@@ -35,6 +35,7 @@ class AccountResponse(BaseModel):
 
     id: UUID
     email: str
+    email_verified: bool
     grants: list[str]
     created_at: datetime
     expires_at: datetime | None

@@ -444,3 +444,28 @@ async def test_token_listing_uses_current_grants_for_session_tokens_only():
     tokens = {token["label"]: token["scopes"] for token in response.json()}
     assert tokens["session"] == [Grant.TOKENS_MANAGE]
     assert tokens["personal"] == [Grant.ACCOUNTS_READ]
+
+
+@pytest.mark.anyio
+async def test_account_api_exposes_verification_but_does_not_accept_it():
+    import httpx
+
+    from auth_guide.accounts.models import AccountTokenRecord, Grant
+    from auth_guide.accounts.tokens import generate_account_token
+    from auth_guide.management_api import create_management_application
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="admin@example.com", grants=[Grant.GUIDE_ADMIN], password_hash=PASSWORD_HASH
+    )
+    token = await generate_account_token()
+    await AccountTokenRecord.create(account=account, label="personal", verifier=token.verifier, scopes=[])
+    headers = {"Authorization": f"Bearer {token.raw_value}"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
+    ) as client:
+        response = await client.get("/v1/accounts/me", headers=headers)
+        assert response.status_code == 200 and response.json()["email_verified"] is True
+        rejected = await client.patch("/v1/accounts/me", headers=headers, json={"email_verified": False})
+        assert rejected.status_code == 422
+        updated = await client.patch("/v1/accounts/me", headers=headers, json={"email": "new@example.com"})
+        assert updated.status_code == 200 and updated.json()["email_verified"] is False

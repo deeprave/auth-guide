@@ -105,6 +105,8 @@ Authentication and management endpoints require an `Authorization: Bearer <token
 
 Management operations use the same bearer authentication. Account operations that target another account require the appropriate account-management grant; token operations for another account require `tokens:manage`.
 
+Account responses include `email_verified` for the current address. New accounts are unverified unless created with `guide:admin`; changing the stored email clears verification. Email addresses are syntax-validated without a deliverability check, limited to 254 UTF-8 bytes, and unique without regard to case. The local-part spelling is preserved and the domain is lowercased. Invalid profile updates return 422; duplicate account creation returns 409.
+
 | Method | Path | Request parameters or JSON body | Response |
 | --- | --- | --- | --- |
 | `GET` | `/v1/accounts/me` | None | `200` `Account` |

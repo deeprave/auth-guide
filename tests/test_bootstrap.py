@@ -48,6 +48,7 @@ async def test_local_initialisation_creates_a_usable_first_administrator(tmp_pat
         assert not await store.migration_required()
         accounts = await store.list_accounts()
         assert [account.email for account in accounts] == ["administrator@example.com"]
+        assert accounts[0].email_verified is True
         await store.aclose()
 
 

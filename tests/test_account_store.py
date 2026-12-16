@@ -206,3 +206,116 @@ async def test_sessions_persist_in_migrated_encrypted_account_store(tmp_path) ->
             assert await service.refresh(issued.refresh_token) is not None
         finally:
             await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_migration_verifies_only_existing_administrators(tmp_path) -> None:
+    """Upgrade an encrypted pre-verification store, including inactive accounts."""
+    from tortoise import Tortoise
+    from tortoise.connection import get_connection
+    from tortoise.migrations.api import migrate
+
+    keyring = MemoryKeyring()
+    namespace = "account-store"
+    key = b"0" * 32
+    config = {
+        "use_tz": True,
+        "timezone": "UTC",
+        "connections": {
+            "default": {
+                "engine": "tortoise_sqlcipher.sqlite_sqlcipher",
+                "credentials": {
+                    "file_path": str(tmp_path / f"{namespace}.sqlite3"),
+                    "encryption_key": key,
+                },
+            }
+        },
+        "apps": {
+            "accounts": {"models": ["auth_guide.accounts.models"], "migrations": "auth_guide.accounts.migrations"}
+        },
+    }
+    async with PlatformSecretProvider(namespace, keyring) as secrets:
+        await secrets.store(await database_key_reference(tmp_path, namespace), b64encode(key).decode("ascii"))
+        await migrate(config=config, target="accounts.0002_sessions")
+        connection = get_connection("default")
+        for email, grants, expiry in [
+            ("admin@example.com", '["guide:admin"]', None),
+            ("expired-admin@example.com", '["guide:admin"]', "2000-01-01T00:00:00+00:00"),
+            ("member@example.com", "[]", None),
+        ]:
+            await connection.execute_query(
+                "INSERT INTO accounts (id,email,email_comparison,grants,password_hash,created_at,expires_at,must_change_password) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [str(uuid4()), email, email, grants, "existing-verifier", "2025-01-01T00:00:00+00:00", expiry, False],
+            )
+        await Tortoise.close_connections()
+        store = AccountStore(tmp_path, secrets)
+        await store.start()
+        try:
+            assert await store.migration_required()
+            await store.apply_migrations()
+        finally:
+            await store.aclose()
+        store = AccountStore(tmp_path, secrets)
+        await store.start()
+        try:
+            assert not await store.migration_required()
+            accounts = await AccountRecord.including_inactive().order_by("email")
+            assert {account.email: account.email_verified for account in accounts} == {
+                "admin@example.com": True,
+                "expired-admin@example.com": True,
+                "member@example.com": False,
+            }
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_account_creation_initialises_verification_from_initial_grants(tmp_path) -> None:
+    async with PlatformSecretProvider("account-store", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            admin = AccountRecord(id=uuid4(), email="admin@example.com", grants=[Grant.GUIDE_ADMIN])
+            member = AccountRecord(id=uuid4(), email="member@example.com", grants=[])
+            await store.create_account(admin, "a sufficiently long password")
+            await store.create_account(member, "a sufficiently long password")
+            assert (await AccountRecord.get(id=admin.id)).email_verified is True
+            assert (await AccountRecord.get(id=member.id)).email_verified is False
+            member.grants = [Grant.GUIDE_ADMIN]
+            await member.save(update_fields=["grants"])
+            assert (await AccountRecord.get(id=member.id)).email_verified is False
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_email_change_resets_verification_only_after_valid_change(tmp_path) -> None:
+    from tortoise.exceptions import IntegrityError
+
+    async with PlatformSecretProvider("account-store", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(id=uuid4(), email="Admin@example.com", grants=[Grant.GUIDE_ADMIN])
+            await store.create_account(account, "a sufficiently long password")
+            account.email = "Admin@EXAMPLE.COM"
+            await account.save(update_fields=["email"])
+            assert (await AccountRecord.get(id=account.id)).email_verified is True
+            account.email = "not-an-email"
+            with pytest.raises(ValueError):
+                await account.save(update_fields=["email"])
+            assert (await AccountRecord.get(id=account.id)).email_verified is True
+            other = AccountRecord(id=uuid4(), email="other@example.com", grants=[])
+            await store.create_account(other, "a sufficiently long password")
+            account.email = "other@example.com"
+            with pytest.raises(IntegrityError):
+                await account.save(update_fields=["email"])
+            assert (await AccountRecord.get(id=account.id)).email_verified is True
+            account.email = "admin@example.com"
+            await account.save(update_fields=["email"])
+            changed = await AccountRecord.get(id=account.id)
+            assert changed.email == "admin@example.com"
+            assert changed.email_verified is False
+        finally:
+            await store.aclose()

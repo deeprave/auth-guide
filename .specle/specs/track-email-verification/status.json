@@ -1,0 +1,25 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "approved",
+  "created_at": 1797391231,
+  "activated_at": 1797404077,
+  "progress": {
+    "tasks_completed": 5,
+    "tasks_total": 5
+  },
+  "verification": {
+    "status": "pass",
+    "note": "Python 3.12\u20133.15 suites passed; final test-data change passed its focused test and configured hooks."
+  },
+  "review": {
+    "status": "resolved",
+    "findings": 0,
+    "note": "Independent re-review approved; IR-1 resolved."
+  },
+  "delivery": null,
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797405331,
+  "revision_note": "IR-1: add public management API coverage for creation and grant changes."
+}

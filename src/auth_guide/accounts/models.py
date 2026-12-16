@@ -14,6 +14,7 @@ from tortoise.expressions import Q
 from tortoise.manager import Manager
 from tortoise.models import Model
 from tortoise.queryset import QuerySet
+from tortoise.transactions import in_transaction
 
 from auth_guide.accounts.passwords import PasswordOperations
 
@@ -74,6 +75,7 @@ class AccountRecord(Model):
     expires_at = fields.DatetimeField(null=True)
     full_name = fields.TextField(null=True)
     must_change_password = fields.BooleanField(default=False)
+    email_verified = fields.BooleanField(default=False, db_default=False)
 
     class Meta:  # ty: ignore
         table = "accounts"
@@ -102,14 +104,31 @@ class AccountRecord(Model):
     ) -> None:
         """Validate account identity and lifecycle fields before persistence."""
         fields_to_update = set(update_fields) if update_fields is not None else None
+        if self._saved_in_db and (fields_to_update is None or "email" in fields_to_update) and using_db is None:
+            async with in_transaction() as connection:
+                await self.save(
+                    using_db=connection,
+                    update_fields=fields_to_update,
+                    force_create=force_create,
+                    force_update=force_update,
+                )
+            return
         if fields_to_update is None or "email" in fields_to_update:
             self.update_from_dict(await normalise_account_email(self.email))
+            if self._saved_in_db:
+                existing = await AccountRecord.including_inactive().using_db(using_db).get(id=self.id)
+                if existing.email != self.email:
+                    self.email_verified = False
+                    if fields_to_update is not None:
+                        fields_to_update.add("email_verified")
             if fields_to_update is not None:
                 fields_to_update.add("email_comparison")
         if fields_to_update is None or "expires_at" in fields_to_update:
             self.update_from_dict({"expires_at": await normalise_account_expiry(self.expires_at)})
         if fields_to_update is None or "grants" in fields_to_update:
             self.grants = await normalise_grants(self.grants)
+        if not self._saved_in_db and Grant.GUIDE_ADMIN in self.grants:
+            self.email_verified = True
         if fields_to_update is None or "password_hash" in fields_to_update:
             if self.password_hash is not None and not PasswordOperations.is_current_verifier(self.password_hash):
                 raise ValueError("Account password verifier is invalid")
