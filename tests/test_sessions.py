@@ -303,7 +303,8 @@ async def test_session_permissions_follow_current_account_grants():
         response = await client.get("/v1/sessions/me", headers=headers)
         assert response.json()["grants"] == [Grant.ACCOUNTS_READ]
         allowed = await client.get("/v1/accounts", headers={"Authorization": f"Bearer {issued.account_token}"})
-        assert allowed.status_code != 403
+        assert allowed.status_code == 200
+        assert [item["id"] for item in allowed.json()] == [str(account.id)]
         rotated = await SessionService().refresh(issued.refresh_token)
         assert rotated is not None
         from auth_guide.accounts.tokens import resolve_account_token
@@ -414,3 +415,32 @@ async def test_cleanup_removes_replay_history_with_expired_session():
     await session.save(update_fields=["access_expires_at", "refresh_expires_at"])
     await service.cleanup()
     assert not await UsedRefreshRecord.filter(session_id=issued.session_id).exists()
+
+
+@pytest.mark.anyio
+async def test_token_listing_uses_current_grants_for_session_tokens_only():
+    import httpx
+
+    from auth_guide.accounts.models import AccountTokenRecord, Grant
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import generate_account_token
+    from auth_guide.management_api import create_management_application
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="member@example.com", grants=[Grant.ACCOUNTS_READ], password_hash=PASSWORD_HASH
+    )
+    issued = await SessionService().create(account)
+    independent = await generate_account_token()
+    await AccountTokenRecord.create(
+        id=uuid4(), account=account, label="personal", verifier=independent.verifier, scopes=[Grant.ACCOUNTS_READ]
+    )
+    account.grants = [Grant.TOKENS_MANAGE]
+    await account.save(update_fields=["grants"])
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
+    ) as client:
+        response = await client.get("/v1/tokens", headers={"Authorization": f"Bearer {issued.account_token}"})
+    assert response.status_code == 200
+    tokens = {token["label"]: token["scopes"] for token in response.json()}
+    assert tokens["session"] == [Grant.TOKENS_MANAGE]
+    assert tokens["personal"] == [Grant.ACCOUNTS_READ]

@@ -42,6 +42,23 @@
       "review_phase": "implementation",
       "implementation_revision": "sha256:cc80daf65a5362ec286b9a0c8d75447cbca9ebc4c2f52988a4639819c0377bd4",
       "outcome": "approve"
+    },
+    {
+      "id": "sourcery-pr43-e00fd9d",
+      "system": "github",
+      "kind": "pull-request-review",
+      "url": "https://github.com/deeprave/auth-guide/pull/43",
+      "revision": "e00fd9d1caf80a8bbe12d74965a3852ea95e2955",
+      "reviewed_at": 1797401012
+    },
+    {
+      "id": "independent-review-5",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797403543,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:de5b77b21001a8d1d5030441687afefb557af42dc377bd7f1cbfb1f5ec68aff3",
+      "outcome": "approve"
     }
   ],
   "items": [
@@ -117,6 +134,123 @@
         "target": "define-sessions"
       },
       "outcome": "Generic 401 for non-string refresh credentials, including combined validation errors, verified and independently approved."
+    },
+    {
+      "id": "SC-1",
+      "source_id": "sourcery-pr43-e00fd9d",
+      "severity": "P3",
+      "description": "Refresh expiry is checked against a timestamp captured before transaction acquisition.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/43#discussion_r4941494233"
+      ],
+      "analysis": "The SQLite backend serialises transactions on a connection lock; a refresh can wait after its timestamp is captured and be checked using an earlier time.",
+      "recommendation": "Check time after acquiring the transaction, and test expiry while waiting.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User considers expiry while awaiting the transaction too marginal and accepts the current timing."
+    },
+    {
+      "id": "SC-2",
+      "source_id": "sourcery-pr43-e00fd9d",
+      "severity": "P3",
+      "description": "Concurrent refresh may leave a successor active after a conflicting reuse.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/43#discussion_r4941494203"
+      ],
+      "analysis": "The supported SQLite backend holds an exclusive connection lock for transactions, and the existing concurrent test covers two requests on that connection; a competing connection or process requires separate evidence.",
+      "recommendation": "Check supported concurrency boundaries before choosing a disposition.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Multiple provider processes against the same database are not supported; the supported SQLite connection serialises refresh transactions."
+    },
+    {
+      "id": "SC-3",
+      "source_id": "sourcery-pr43-e00fd9d",
+      "severity": "P3",
+      "description": "An older provider could treat session-bound tokens as independent tokens.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/43#discussion_r4941494219"
+      ],
+      "analysis": "The reported risk depends on whether a rollback or concurrent older runtime against the migrated store is supported; verify lifecycle and migration behaviour.",
+      "recommendation": "Assess the supported upgrade and rollback contract before selecting a fix.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Rolling back to an older provider version against a newer database is not supported."
+    },
+    {
+      "id": "SC-4",
+      "source_id": "sourcery-pr43-e00fd9d",
+      "severity": "P4",
+      "description": "Deleting a linked account token leaves an unusable session until expiry cleanup.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/43#discussion_r4941494242"
+      ],
+      "analysis": "Deletion clears the link and both session access and refresh fail closed; session and replay records remain until cleanup criteria are met.",
+      "recommendation": "Decide whether token deletion should revoke and clean up the linked session.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Deleting the linked token makes session access and refresh fail closed; remaining verifier records are removed by normal expiry cleanup."
+    },
+    {
+      "id": "SC-5",
+      "source_id": "sourcery-pr43-e00fd9d",
+      "severity": "P4",
+      "description": "Storage failures may return 500 rather than a generic 503.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/43#discussion_r4941494254"
+      ],
+      "analysis": "Session and token database exceptions are not explicitly translated at these call sites; verify the existing API error contract.",
+      "recommendation": "Determine the existing storage-failure convention before changing the response.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "There is no established convention for returning 503 on database errors."
+    },
+    {
+      "id": "SC-6",
+      "source_id": "sourcery-pr43-e00fd9d",
+      "severity": "P4",
+      "description": "Token listing may report stale scopes for session-bound tokens.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/43#discussion_r4941494266"
+      ],
+      "analysis": "Session authorisation uses current grants while token response serialises persisted token scopes, which may be an earlier snapshot.",
+      "recommendation": "Return effective current grants in token metadata if session tokens remain visible there.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Session-bound token listings should display current account grants; independent token scopes remain unchanged.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "define-sessions"
+      }
+    },
+    {
+      "id": "SC-7",
+      "source_id": "sourcery-pr43-e00fd9d",
+      "severity": "P4",
+      "description": "Grant-restoration test accepts any response other than 403.",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/43#discussion_r4941494270"
+      ],
+      "analysis": "The test can pass on an unrelated error and does not prove the authorised endpoint succeeded.",
+      "recommendation": "Assert the expected successful response and relevant contents.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "The restored-grant test must prove the endpoint succeeds and returns the expected account data.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "define-sessions"
+      }
     }
   ],
   "resolutions": [

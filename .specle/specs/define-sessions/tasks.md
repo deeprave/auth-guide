@@ -9,8 +9,8 @@ Each implementation slice starts with observable failing tests; run pytest in th
   - [x] 2.1 Test issuance for an active account, distinct random credentials, scoped account token and failure rollback.
   - [x] 2.2 Implement trusted internal issuance; expose no standalone creation endpoint.
 - [x] 3. Add session access and account-token enforcement (`accounts/tokens.py`, session service, API tests).
-  - [x] 3.1 Test valid, expired, revoked and missing session links, current-grant changes and the independent-token path.
-  - [x] 3.2 Implement server-side session resolution and fail-closed linked-token authorisation.
+  - [x] 3.1 Test valid, expired, revoked and missing session links, current-grant changes and the independent-token path; assert successful account retrieval after grants are restored and verify token listing scopes for session-bound and independent tokens.
+  - [x] 3.2 Implement server-side session resolution and fail-closed linked-token authorisation; display current grants in session-bound token metadata.
 - [x] 4. Add atomic refresh and replay revocation (`accounts/`, session service tests).
   - [x] 4.1 Test rotation, expired refresh, replay, lost-response retry, transaction rollback and simultaneous refresh claims.
   - [x] 4.2 Implement atomic claim, replay history, token replacement and full-session revocation on reuse.

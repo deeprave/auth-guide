@@ -33,7 +33,7 @@ Session access and linked account-token use expire after the configured access l
 - `GET /v1/sessions/me` accepts a session access bearer and returns non-secret session expiry, account identity and current effective permissions. Invalid, expired or revoked credentials return 401; a valid credential lacking permission receives 403 where an operation requires it.
 - `POST /v1/sessions/refresh` accepts the refresh credential in a JSON body over HTTPS and returns a new access, refresh and linked account token, with their expiries. It needs no access token, because the access token may have expired. Responses containing credentials must use `Cache-Control: no-store`.
 - `DELETE /v1/sessions/me` accepts the session access bearer and revokes that session, its refresh credential and linked account token. The API does not expose credentials in URLs.
-- Each use of a session-specific account token in the existing management API resolves and validates its linked session and active account, then applies token scopes and current account grants. Independent account tokens retain their current path.
+- Each use of a session-specific account token in the existing management API resolves and validates its linked session and active account, then applies token scopes and current account grants. Independent account tokens retain their current path. Token metadata displays current account grants for session-bound tokens and persisted scopes for independent tokens.
 
 Exact JSON field names can be selected during task planning while maintaining distinct names for each credential; the endpoint paths above are the proposed contract. Existing Guide decision behaviour for independent account tokens remains unchanged.
 

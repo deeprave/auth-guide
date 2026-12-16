@@ -168,7 +168,7 @@ def token_response(token: AccountTokenRecord) -> TokenResponse:
         id=token.id,
         account_id=token.account.id,
         label=token.label,
-        scopes=token.scopes,
+        scopes=list(token.account.grants) if token.session_bound else token.scopes,
         created_at=token.created_at,
     )
 

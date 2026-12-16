@@ -25,7 +25,7 @@ The provider creates sessions internally for already authenticated active accoun
 
 ## Updated: Account access tokens
 
-Preserve the existing opaque non-expiring contract and lifecycle for user-generated account tokens. Add session-specific account tokens whose effective scopes are the account’s current grants. Every use of such a token checks its associated session; missing, expired or revoked session state fails closed.
+Preserve the existing opaque non-expiring contract and lifecycle for user-generated account tokens. Add session-specific account tokens whose effective scopes are the account’s current grants. Token listings show current account grants for session-bound tokens while retaining stored scopes for independent tokens. Every use of such a token checks its associated session; missing, expired or revoked session state fails closed.
 
 #### Scenario: Use a token from an ended session
 
