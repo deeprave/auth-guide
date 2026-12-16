@@ -13,7 +13,5 @@
   },
   "delivery": null,
   "relationships": [],
-  "dependencies": [
-    "add-email-delivery"
-  ]
+  "dependencies": []
 }

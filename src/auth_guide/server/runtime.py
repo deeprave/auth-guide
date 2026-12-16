@@ -10,20 +10,36 @@ from dataclasses import dataclass
 from datetime import timedelta
 from importlib.metadata import version
 from pathlib import Path
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 from urllib.parse import urlsplit
 
 from uvicorn import Server
 
 from auth_guide.accounts import AccountStore, AccountStoreError
 from auth_guide.accounts.sessions import SessionService
+from auth_guide.certificate_operations import CertificateOperations
+from auth_guide.email_delivery import EmailDelivery, resolve_smtp_configuration
 from auth_guide.management_api import create_management_application, create_management_server
 from auth_guide.secrets import PlatformSecretProvider, SecretProviderError
 from auth_guide.server.lifecycle import begin_runtime, end_runtime, mark_ready, paths_for
 from auth_guide.tls import CertificateAuthorityNotInitialisedError, LocalCertificateAuthority
 
+if TYPE_CHECKING:
+    from auth_guide.cli.config import SMTPConfiguration
+
 _PACKAGE_NAME = "auth-guide"
 _PACKAGE_VERSION = version(_PACKAGE_NAME)
+
+
+async def create_email_delivery(
+    configuration: SMTPConfiguration | None,
+    secrets: PlatformSecretProvider,
+    certificate_operations: CertificateOperations,
+) -> EmailDelivery | None:
+    """Prepare optional delivery with the provider's existing owned workers."""
+    if configuration is None:
+        return None
+    return EmailDelivery(await resolve_smtp_configuration(configuration, secrets), certificate_operations)
 
 
 class ServerRuntimeError(RuntimeError):
@@ -138,7 +154,10 @@ class ProviderServerRuntime:
             if self._generation == 0:
                 logger.info("Starting auth-guide %s.", _PACKAGE_VERSION)
             async with PlatformSecretProvider(self._settings.namespace) as secrets:
-                async with LocalCertificateAuthority(self._settings.config_dir, secrets) as authority:
+                async with (
+                    CertificateOperations() as certificate_operations,
+                    LocalCertificateAuthority(self._settings.config_dir, secrets, certificate_operations) as authority,
+                ):
                     store = AccountStore(self._settings.config_dir, secrets)
                     cleanup_task = None
                     try:
@@ -150,8 +169,12 @@ class ProviderServerRuntime:
                             timedelta(seconds=getattr(configuration, "session_refresh_seconds", 129600)),
                         )
                         cleanup_task = asyncio.create_task(sessions.run_cleanup())
+                        application = create_management_application(store, sessions)
+                        application.state.email_delivery = await create_email_delivery(
+                            getattr(configuration, "smtp", None), secrets, certificate_operations
+                        )
                         server = await create_management_server(
-                            create_management_application(store, sessions),
+                            application,
                             authority,
                             host=host,
                             port=port,

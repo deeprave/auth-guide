@@ -13,8 +13,6 @@
   },
   "delivery": null,
   "relationships": [],
-  "dependencies": [
-    "add-email-delivery"
-  ],
+  "dependencies": [],
   "updated_at": 1797393087
 }

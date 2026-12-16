@@ -147,9 +147,19 @@ async def test_start_removes_unreadable_orphan_metadata_before_claiming_state(tm
 async def test_foreground_runtime_serves_https_rebuilds_and_cleans_up(tmp_path, monkeypatch, shutdown_signal) -> None:
     """The real runtime serves HTTPS, rebuilds on HUP, and removes owned state on TERM."""
     import auth_guide.secrets as secrets_module
+    import auth_guide.server.runtime as runtime_module
 
     keyring = MemoryKeyring()
+    keyring.set_password("auth-guide", "smtp-host", "smtp.example.com")
     monkeypatch.setattr(secrets_module, "keyring", keyring)
+    original_create_server = runtime_module.create_management_server
+    delivery_services = []
+
+    async def capture_server(application, *args, **kwargs):
+        delivery_services.append(application.state.email_delivery)
+        return await original_create_server(application, *args, **kwargs)
+
+    monkeypatch.setattr(runtime_module, "create_management_server", capture_server)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
     port = listener.getsockname()[1]
@@ -157,7 +167,8 @@ async def test_foreground_runtime_serves_https_rebuilds_and_cleans_up(tmp_path, 
     config_file = Path(tmp_path) / "config.toml"
     log_file = Path(tmp_path) / "provider.log"
     await AsyncPath(config_file).write_text(
-        f'listen = "https://127.0.0.1:{port}"\nlog_file = "{log_file}"\nlog_level = "INFO"\n',
+        f'listen = "https://127.0.0.1:{port}"\nlog_file = "{log_file}"\nlog_level = "INFO"\n'
+        '[smtp]\nhost = { keyring = "smtp-host" }\nsender = "sender@example.com"\n',
         encoding="utf-8",
     )
     monkeypatch.setenv("AG_LISTEN", f"https://127.0.0.1:{port}")
@@ -203,6 +214,8 @@ async def test_foreground_runtime_serves_https_rebuilds_and_cleans_up(tmp_path, 
     else:
         pytest.fail("Server did not process a HUP received during startup")
     assert first.state == "running"
+    assert len(delivery_services) == 2 and all(delivery_services)
+    assert delivery_services[0] is not delivery_services[1]
     assert first.generation == 2
 
     async with PlatformSecretProvider("auth-guide", keyring) as secrets:

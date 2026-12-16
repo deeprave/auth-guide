@@ -15,6 +15,7 @@ from uuid import UUID
 
 import anyio
 import click
+from keyring.errors import KeyringError
 
 from auth_guide.accounts import AccountStoreError
 from auth_guide.accounts.models import validate_account_email
@@ -30,7 +31,7 @@ from auth_guide.cli.config import create_configuration_file, resolve_configurati
 from auth_guide.cli.lifecycle import read_state
 from auth_guide.cli.logging import configure_logging, configure_safe_console_logging, get_logger
 from auth_guide.provider import DEFAULT_NAMESPACE
-from auth_guide.secrets import PlatformSecretProvider, SecretProviderError
+from auth_guide.secrets import PlatformSecretProvider, SecretProviderError, SecretReference
 from auth_guide.server import ProviderServerRuntime, ServerRuntimeError, ServerSettings
 from auth_guide.server.lifecycle import LifecycleError, paths_for, process_is_live
 from auth_guide.system_trust import TrustStoreError, select_system_trust_store
@@ -275,6 +276,57 @@ def initialise_config(context: click.Context) -> None:
 def show_configuration_path(context: click.Context) -> None:
     """Display the selected configuration file path without creating it."""
     click.echo(context.obj["configuration"].configuration_file)
+
+
+@cli.group("secret")
+def secret() -> None:
+    """Manage SMTP keyring entries in the selected namespace."""
+
+
+async def _manage_secret(namespace: str, name: str, operation: str, value: str | None) -> None:
+    async with PlatformSecretProvider(namespace) as provider:
+        reference = SecretReference(name)
+        if operation == "create":
+            await provider.create(reference, value or "")
+        elif operation == "set":
+            await provider.store(reference, value or "")
+        else:
+            await provider.delete(reference)
+
+
+def _secret_command(context: click.Context, name: str, operation: str) -> None:
+    if not name.startswith("smtp-") or name.strip() != name or len(name) == len("smtp-"):
+        _operational_failure("SMTP keyring entry names must start with smtp-")
+    value = click.prompt("Value", hide_input=True) if operation != "delete" else None
+    try:
+        anyio.run(_manage_secret, context.obj["configuration"].namespace, name, operation, value)
+    except (KeyringError, SecretProviderError, ValueError):
+        _operational_failure("Unable to manage keyring entry")
+    get_logger("auth_guide").info("Keyring entry %s: %s", operation, name)
+
+
+@secret.command("create")
+@click.argument("name")
+@click.pass_context
+def create_secret(context: click.Context, name: str) -> None:
+    """Create an absent named keyring entry."""
+    _secret_command(context, name, "create")
+
+
+@secret.command("set")
+@click.argument("name")
+@click.pass_context
+def set_secret(context: click.Context, name: str) -> None:
+    """Create or replace a named keyring entry."""
+    _secret_command(context, name, "set")
+
+
+@secret.command("delete")
+@click.argument("name")
+@click.pass_context
+def delete_secret(context: click.Context, name: str) -> None:
+    """Remove a named keyring entry."""
+    _secret_command(context, name, "delete")
 
 
 @cli.command("init")

@@ -8,8 +8,8 @@ provider once, then invokes the provider management API for management work.
 ## Requirement: Authenticated management client
 
 The CLI SHALL perform account, password, and grant operations solely through
-the authenticated HTTPS management API. Its explicit first-administrator
-initialisation operation is the sole local persistence exception.
+the authenticated HTTPS management API. First-administrator initialisation
+and SMTP keyring management are explicit local operations.
 
 ### Scenario: Administrator creates an account
 - **WHEN** an authenticated CLI request creates an account
@@ -18,6 +18,17 @@ initialisation operation is the sole local persistence exception.
 ### Scenario: Database access is unavailable
 - **WHEN** the CLI runs without a database path or driver
 - **THEN** its supported management operations remain API based
+
+## Requirement: Local SMTP keyring management
+
+The CLI SHALL create, replace and remove only `smtp-`-prefixed keyring entries
+in the selected provider namespace without requiring an API connection. It
+SHALL acquire values through a hidden prompt or controlled channel and SHALL
+not expose them in ordinary output or logs.
+
+### Scenario: An operator stores an SMTP keyring entry
+- **WHEN** an operator supplies a value for an `smtp-`-prefixed reference
+- **THEN** the CLI stores it under the selected provider namespace without printing the value
 
 ## Requirement: Local command help
 
