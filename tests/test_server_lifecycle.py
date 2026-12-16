@@ -425,6 +425,7 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
 
     import auth_guide.secrets as secrets_module
     from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.verification import EmailVerificationService
 
     keyring = MemoryKeyring()
     monkeypatch.setattr(secrets_module, "keyring", keyring)
@@ -456,6 +457,18 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
 
     started: asyncio.Queue[SessionService] = asyncio.Queue()
     stopped: asyncio.Queue[SessionService] = asyncio.Queue()
+    verification_started: asyncio.Queue[EmailVerificationService] = asyncio.Queue()
+    verification_stopped: asyncio.Queue[EmailVerificationService] = asyncio.Queue()
+    original_verification_cleanup = EmailVerificationService.run_cleanup
+
+    async def observe_verification_cleanup(service: EmailVerificationService, interval_seconds: float = 900) -> None:
+        await verification_started.put(service)
+        try:
+            await original_verification_cleanup(service, interval_seconds)
+        finally:
+            await verification_stopped.put(service)
+
+    monkeypatch.setattr(EmailVerificationService, "run_cleanup", observe_verification_cleanup)
     original_cleanup = SessionService.run_cleanup
 
     async def observe_cleanup(service: SessionService, interval_seconds: float = 900) -> None:
@@ -475,6 +488,7 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
     serving = asyncio.create_task(runtime.serve(on_ready))
     try:
         first_service = await asyncio.wait_for(started.get(), timeout=5)
+        first_verification = await asyncio.wait_for(verification_started.get(), timeout=5)
         await asyncio.wait_for(ready.wait(), timeout=5)
         account = await AccountRecord.get(id=account_id)
         issued = await first_service.create(account)
@@ -487,7 +501,10 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
             await write_configuration(300, 480)
             runtime._reload_requested.set()
             assert await asyncio.wait_for(stopped.get(), timeout=5) is first_service
+            assert await asyncio.wait_for(verification_stopped.get(), timeout=5) is first_verification
             second_service = await asyncio.wait_for(started.get(), timeout=5)
+            second_verification = await asyncio.wait_for(verification_started.get(), timeout=5)
+            assert second_verification is not first_verification
             assert second_service is not first_service
             for _ in range(250):
                 if (await read_state(paths)).generation == 2:
@@ -506,6 +523,7 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
         runtime._shutdown_requested.set()
         await asyncio.wait_for(serving, timeout=5)
         assert await asyncio.wait_for(stopped.get(), timeout=5) is second_service
+        assert await asyncio.wait_for(verification_stopped.get(), timeout=5) is second_verification
         assert (await read_state(paths)).state == "stopped"
         assert started.empty() and stopped.empty()
     finally:

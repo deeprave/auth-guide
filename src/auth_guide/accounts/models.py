@@ -119,6 +119,7 @@ class AccountRecord(Model):
                 existing = await AccountRecord.including_inactive().using_db(using_db).get(id=self.id)
                 if existing.email != self.email:
                     self.email_verified = False
+                    await EmailVerificationRecord.filter(account_id=self.id).using_db(using_db).delete()
                     if fields_to_update is not None:
                         fields_to_update.add("email_verified")
             if fields_to_update is not None:
@@ -196,6 +197,22 @@ def validate_account_email(email: str) -> str:
 
 class AccountExpiryTimezoneError(ValueError):
     """Raised when an account expiry omits its required timezone."""
+
+
+class EmailVerificationRecord(Model):
+    """A single outstanding verification for an account's email address."""
+
+    account_id: UUID
+    id = fields.UUIDField(primary_key=True)
+    account = fields.OneToOneField(
+        "accounts.AccountRecord", related_name="email_verification", on_delete=fields.CASCADE
+    )
+    email = fields.CharField(max_length=254)
+    verifier = fields.CharField(max_length=64, unique=True)
+    expires_at = fields.DatetimeField()
+
+    class Meta:  # ty: ignore
+        table = "email_verifications"
 
 
 class SessionRecord(Model):

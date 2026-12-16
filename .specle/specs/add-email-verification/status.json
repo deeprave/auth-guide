@@ -1,17 +1,22 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "defined",
+  "status": "approved",
   "created_at": 1797391231,
-  "activated_at": null,
-  "progress": {},
+  "activated_at": 1797422396,
+  "progress": {
+    "tasks_completed": 10,
+    "tasks_total": 10
+  },
   "verification": {
-    "status": "not-run"
+    "status": "pass"
   },
   "review": {
-    "status": "not-run"
+    "status": "pass"
   },
   "delivery": null,
   "relationships": [],
-  "dependencies": []
+  "dependencies": [],
+  "updated_at": 1797426113,
+  "revision_note": "Safe verification GET transfers code to login; authenticated login owns account-bound consumption."
 }

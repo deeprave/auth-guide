@@ -5,6 +5,7 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from auth_guide.config_paths import get_auth_config_dir
 from auth_guide.provider import DEFAULT_NAMESPACE, validate_namespace
@@ -26,6 +27,8 @@ CONFIGURATION_SCAFFOLD = """# auth-guide administration configuration
 # redactor_file = \"\"  # Optional path to ordered logging-redaction substitutions.
 # session_access_seconds = 86400
 # session_refresh_seconds = 129600
+# verification_public_url = "https://localhost:8443/v1/email-verification/confirm"
+# login_url = "https://localhost:3000/login"
 # [smtp]
 # host = { keyring = "smtp-host" }  # A literal hostname is also supported.
 # port = 587
@@ -70,6 +73,8 @@ class CLIConfiguration:
     session_access_seconds: int = 86400
     session_refresh_seconds: int = 129600
     smtp: SMTPConfiguration | None = None
+    verification_public_url: str | None = None
+    login_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -135,6 +140,7 @@ def resolve_configuration(
     """Resolve settings from arguments, environment, TOML, then defaults."""
     environment = os.environ if environ is None else environ
     values = _read_configuration_file(configuration_file)
+    verification_public_url, login_url = _verification_locations(values)
     return CLIConfiguration(
         configuration_file=configuration_file,
         listen=_resolve_string(listen, environment.get("AG_LISTEN"), values.get("listen"), DEFAULT_ADDRESS),
@@ -155,9 +161,42 @@ def resolve_configuration(
         session_access_seconds=_positive_seconds(values, "session_access_seconds", 86400),
         session_refresh_seconds=_positive_seconds(values, "session_refresh_seconds", 129600),
         smtp=_smtp_configuration(values.get("smtp")),
+        verification_public_url=verification_public_url,
+        login_url=login_url,
         storage_root=storage_root or configuration_file.parent,
         namespace=namespace,
     )
+
+
+def _verification_locations(values: dict[str, object]) -> tuple[str | None, str | None]:
+    public = values.get("verification_public_url")
+    login = values.get("login_url")
+    if public is None and login is None:
+        return None, None
+    if not isinstance(public, str) or not isinstance(login, str):
+        raise ValueError("Both verification and login URLs are required")
+    try:
+        provider_url, login_url = urlsplit(public), urlsplit(login)
+        if (
+            provider_url.scheme != "https"
+            or login_url.scheme != "https"
+            or not provider_url.hostname
+            or provider_url.hostname != login_url.hostname
+            or provider_url.username is not None
+            or login_url.username is not None
+            or provider_url.fragment
+            or login_url.fragment
+            or provider_url.path != "/v1/email-verification/confirm"
+            or provider_url.query
+            or provider_url.port == 0
+            or login_url.port == 0
+            or any(c.isspace() for c in public + login)
+        ):
+            raise ValueError
+        _ = provider_url.port, login_url.port
+    except ValueError:
+        raise ValueError("Invalid verification or login URL configuration") from None
+    return public, login
 
 
 def _smtp_value(value: object, name: str, *, reference_only: bool = False) -> str | SecretReference:

@@ -67,3 +67,5 @@ _.handle_validation_error
 _.create_secret
 _.set_secret
 _.delete_secret
+_.confirm_email
+_.email_verification

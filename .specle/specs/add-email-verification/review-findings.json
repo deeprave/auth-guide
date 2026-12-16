@@ -1,0 +1,139 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797424266,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:d74dee688321562b449bf95aae5319b1289c61e067501c7f01cbcf5c8d34e063",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797424887,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:2077fec15113ee39c4254a0638c4949ae1b0f88c620f015def3747e6c6986e0c",
+      "outcome": "approve"
+    },
+    {
+      "id": "independent-review-3",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797425739,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:6f4f6cce73347a4b4b9f6050fce6bdcf3f199efd78944d56d9213d6d8ed37269"
+    },
+    {
+      "id": "independent-review-4",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797425914,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:3e2639ec560a919d6e014f64caacc587b01f91345f0819a23b02917499a24557",
+      "outcome": "approve"
+    },
+    {
+      "id": "independent-review-5",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797426113,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:331f86a749cda0f2c3ec37f81f2789305258dd1255386e8a7ef1f979d6dbeae5",
+      "outcome": "approve"
+    }
+  ],
+  "items": [
+    {
+      "id": "IR-1",
+      "source_id": "independent-review-1",
+      "severity": "P2",
+      "description": "HTTP login URLs cannot receive the Secure verification notice cookie on non-localhost hosts.",
+      "evidence": [
+        "src/auth_guide/cli/config.py:181",
+        "src/auth_guide/management_api.py:224"
+      ],
+      "analysis": "The configuration accepts HTTP login pages even though browsers restrict the Secure cookie to secure contexts, so the page cannot display verification results.",
+      "recommendation": "Require HTTPS for login URLs and test the validation and cookie contract; consider a local-development exception only if required.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User confirmed HTTPS is required everywhere; HTTP login URLs are unsupported.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-email-verification"
+      },
+      "outcome": "HTTPS login URLs are required on every hostname; HTTP rejection and HTTPS acceptance are covered by tests and documentation."
+    },
+    {
+      "id": "IR-2",
+      "source_id": "independent-review-3",
+      "severity": "P2",
+      "description": "Verification GET consumes the nonce and changes account state, allowing automatic link retrieval to consume it.",
+      "evidence": [
+        "src/auth_guide/management_api.py:205",
+        "src/auth_guide/accounts/verification.py"
+      ],
+      "analysis": "A safe GET must not verify an account or consume a nonce; automated retrieval can otherwise perform the state change before the recipient acts.",
+      "recommendation": "Keep the GET side-effect free and pass the code to password login through a short-lived cookie and hidden form field. After password validation, login verifies and consumes a supplied code before creating a session.",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "User requires no provider UI. On login submission, validate credentials first; a supplied verification code must be valid and belong to that account before verification and login; otherwise deny login. Without a code an unverified account cannot log in.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-email-verification"
+      },
+      "outcome": "GET transfers the code without consuming it; account-bound verification is available to the future password-login integration."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797424887,
+      "source_ids": [
+        "independent-review-1"
+      ],
+      "item_ids": [
+        "IR-1"
+      ],
+      "counts": {
+        "total": 1,
+        "accepted": 1,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 1,
+        "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797425914,
+      "source_ids": [
+        "independent-review-3"
+      ],
+      "item_ids": [
+        "IR-2"
+      ],
+      "counts": {
+        "total": 1,
+        "accepted": 0,
+        "varied": 1,
+        "no_action": 0,
+        "dispatched": 1,
+        "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
+}

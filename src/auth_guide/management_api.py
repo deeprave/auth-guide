@@ -3,12 +3,13 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Annotated, Self
+from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, Security, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from tortoise.exceptions import IntegrityError
@@ -25,6 +26,7 @@ from auth_guide.accounts import (
 )
 from auth_guide.accounts.models import AccountExpiryTimezoneError, normalise_account_email
 from auth_guide.accounts.sessions import SessionService
+from auth_guide.accounts.verification import EmailVerificationService
 from auth_guide.tls import LocalCertificateAuthority
 
 
@@ -175,7 +177,10 @@ def token_response(token: AccountTokenRecord) -> TokenResponse:
 
 
 def create_management_application(
-    account_store: AccountStore | None = None, session_service: SessionService | None = None
+    account_store: AccountStore | None = None,
+    session_service: SessionService | None = None,
+    verification_service: EmailVerificationService | None = None,
+    login_url: str | None = None,
 ) -> FastAPI:
     """Create the provider's versioned management API application."""
     application = FastAPI(
@@ -195,6 +200,25 @@ def create_management_application(
         return await request_validation_exception_handler(request, exc)
 
     sessions = session_service or SessionService()
+
+    @application.get("/v1/email-verification/confirm")
+    async def confirm_email(request: Request) -> Response:
+        if verification_service is None or login_url is None:
+            raise HTTPException(status_code=503, detail="Email verification is unavailable")
+        nonce = request.query_params.get("nonce", "")
+        response = RedirectResponse(
+            login_url, status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        )
+        response.set_cookie(
+            "verification_code",
+            quote(nonce, safe=""),
+            max_age=300,
+            secure=True,
+            httponly=False,
+            samesite="lax",
+            path="/",
+        )
+        return response
 
     async def require_principal(
         credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],

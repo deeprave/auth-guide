@@ -84,6 +84,11 @@ class EmailDelivery:
         self._configuration = configuration
         self._certificate_operations = certificate_operations
 
+    @property
+    def sender(self) -> str:
+        """Return the configured sender address for message headers."""
+        return self._configuration.sender
+
     async def send(self, message: EmailMessage | Message, recipients: list[str]) -> None:
         """Report success only when every intended recipient was accepted."""
         if not recipients:

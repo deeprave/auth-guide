@@ -173,3 +173,16 @@ auth-guide --namespace dev secret delete smtp-password
 ```
 
 Different namespaces select distinct keyring entries even when they use the same configuration file and keyring backend. Keyring changes take effect when the provider starts or reloads its configuration.
+
+### Email verification
+
+Configure SMTP and both locations in the provider TOML file, before the `[smtp]` section:
+
+```toml
+verification_public_url = "https://auth.example.com/v1/email-verification/confirm"
+login_url = "https://auth.example.com:3000/login"
+```
+
+Both URLs must use HTTPS, including on localhost; the verification URL must use the specified endpoint path. The two URLs must share a hostname; ports may differ. The login URL may include query parameters. A trusted provider component can call the internal verification service to send a link. Links expire after 24 hours and can be used once; issuing a new link invalidates the previous link even if delivery fails or its outcome is uncertain. A successful call means SMTP accepted the message. Creating accounts through the administrator API does not send mail; future password login will request verification after checking the password of an unverified account.
+
+Following a link redirects to the configured login page with a five-minute, host-only, browser-readable `verification_code` cookie containing the URL-encoded verification code. Retrieving the link does not verify the address or consume the code. The cookie contains a secret and must not be logged. The separate UI reads and clears it and supplies the code in a hidden field on the login form. Future password login will first verify credentials, then consume a submitted code only when it belongs to that account and its current email; an invalid code prevents login. The UI displays the result beneath the login entry, with white text on green for success and white text on red for errors in light and dark modes. Password login and the UI are not implemented by this change.

@@ -824,3 +824,36 @@ async def test_account_api_verification_at_creation_and_later_grant_change(tmp_p
             assert (await AccountRecord.get(id=member_id)).email_verified is False
         finally:
             await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_administrator_account_creation_does_not_send_verification(management_database) -> None:
+    from auth_guide.accounts.verification import EmailVerificationService
+
+    class Delivery:
+        sender = "provider@example.com"
+
+        def __init__(self):
+            self.messages = []
+
+        async def send(self, message, recipients):
+            self.messages.append((message, recipients))
+
+    delivery = Delivery()
+    service = EmailVerificationService(delivery, "https://auth-guide.test/v1/email-verification/confirm")
+    bearer = await create_authenticated_bearer(Grant.ACCOUNTS_MANAGE)
+    app = create_management_application(
+        cast(AccountStore, BootstrapStore()), verification_service=service, login_url="https://auth-guide.test/login"
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://auth-guide.test") as client:
+        response = await client.post(
+            "/v1/accounts",
+            headers={"Authorization": f"Bearer {bearer}"},
+            json={"email": "member@example.com", "grants": [], "password": str(uuid4())},
+        )
+    assert response.status_code == 201
+    assert not response.json()["email_verified"]
+    assert not delivery.messages
+    account = await AccountRecord.get(email="member@example.com")
+    await service.issue(account)
+    assert len(delivery.messages) == 1

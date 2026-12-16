@@ -215,6 +215,8 @@ async def test_migration_verifies_only_existing_administrators(tmp_path) -> None
     from tortoise.connection import get_connection
     from tortoise.migrations.api import migrate
 
+    from auth_guide.accounts.models import EmailVerificationRecord
+
     keyring = MemoryKeyring()
     namespace = "account-store"
     key = b"0" * 32
@@ -266,6 +268,15 @@ async def test_migration_verifies_only_existing_administrators(tmp_path) -> None
                 "expired-admin@example.com": True,
                 "member@example.com": False,
             }
+            member = next(account for account in accounts if account.email == "member@example.com")
+            record = await EmailVerificationRecord.create(
+                id=uuid4(),
+                account=member,
+                email=member.email,
+                verifier="a" * 64,
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+            )
+            assert (await EmailVerificationRecord.get(id=record.id)).account_id == member.id
         finally:
             await store.aclose()
 
