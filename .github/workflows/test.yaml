@@ -67,3 +67,14 @@ jobs:
 
       - name: Build package
         run: uv build
+
+  verify:
+    name: Verify
+    if: ${{ always() }}
+    needs: [test]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the full test matrix
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+        run: test "$TEST_RESULT" = success
