@@ -41,3 +41,20 @@ async def test_get_auth_config_dir_accepts_an_explicit_root(tmp_path: Path) -> N
     config_dir = tmp_path / "provider-config"
 
     assert get_auth_config_dir(config_dir) == config_dir
+
+
+@pytest.mark.anyio
+async def test_session_lifetimes_are_configurable_and_positive(tmp_path: Path) -> None:
+    from auth_guide.cli.config import resolve_configuration
+
+    config = tmp_path / "config.toml"
+    default = resolve_configuration(config, environ={})
+    assert default.session_access_seconds == 86400
+    assert default.session_refresh_seconds == 129600
+    config.write_text("session_access_seconds = 120\nsession_refresh_seconds = 240\n")
+    configured = resolve_configuration(config, environ={})
+    assert configured.session_access_seconds == 120
+    assert configured.session_refresh_seconds == 240
+    config.write_text("session_access_seconds = 0\n")
+    with pytest.raises(ValueError):
+        resolve_configuration(config, environ={})

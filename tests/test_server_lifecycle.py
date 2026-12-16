@@ -403,3 +403,99 @@ async def test_background_commands_manage_one_real_detached_runtime(tmp_path, mo
                     break
                 await asyncio.sleep(0.02)
         keyring.set_keyring(original_keyring)
+
+
+@pytest.mark.anyio
+async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tmp_path, monkeypatch) -> None:
+    """Each HTTPS runtime generation owns cleanup and uses its reloaded session lifetimes."""
+    from datetime import datetime
+
+    import auth_guide.secrets as secrets_module
+    from auth_guide.accounts.sessions import SessionService
+
+    keyring = MemoryKeyring()
+    monkeypatch.setattr(secrets_module, "keyring", keyring)
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    port = listener.getsockname()[1]
+    listener.close()
+    config_file = Path(tmp_path) / "config.toml"
+
+    async def write_configuration(access: int, refresh: int) -> None:
+        await AsyncPath(config_file).write_text(
+            f'listen = "https://127.0.0.1:{port}"\n'
+            f"session_access_seconds = {access}\nsession_refresh_seconds = {refresh}\n",
+            encoding="utf-8",
+        )
+
+    await write_configuration(120, 240)
+    configuration = resolve_configuration(config_file, environ={})
+    async with PlatformSecretProvider("auth-guide", keyring) as secrets:
+        async with LocalCertificateAuthority(tmp_path, secrets) as authority:
+            await authority.initialise()
+            trusted_context = ssl.create_default_context(cadata=await authority.get_root_certificate())
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        account = AccountRecord(email="member@example.com", grants=[])
+        await store.create_account(account, "a sufficiently long initial password")
+        account_id = account.id
+        await store.aclose()
+
+    started: asyncio.Queue[SessionService] = asyncio.Queue()
+    stopped: asyncio.Queue[SessionService] = asyncio.Queue()
+    original_cleanup = SessionService.run_cleanup
+
+    async def observe_cleanup(service: SessionService, interval_seconds: float = 900) -> None:
+        await started.put(service)
+        try:
+            await original_cleanup(service, interval_seconds)
+        finally:
+            await stopped.put(service)
+
+    monkeypatch.setattr(SessionService, "run_cleanup", observe_cleanup)
+    runtime = ProviderServerRuntime(ServerSettings(configuration))
+    ready = asyncio.Event()
+
+    async def on_ready() -> None:
+        ready.set()
+
+    serving = asyncio.create_task(runtime.serve(on_ready))
+    try:
+        first_service = await asyncio.wait_for(started.get(), timeout=5)
+        await asyncio.wait_for(ready.wait(), timeout=5)
+        account = await AccountRecord.get(id=account_id)
+        issued = await first_service.create(account)
+        assert (issued.refresh_expires_at - issued.access_expires_at).total_seconds() == 120
+        paths = paths_for(tmp_path)
+        async with httpx.AsyncClient(verify=trusted_context, headers={"Connection": "close"}) as client:
+            url = f"https://127.0.0.1:{port}"
+            headers = {"Authorization": f"Bearer {issued.access_token}"}
+            assert (await client.get(f"{url}/v1/sessions/me", headers=headers)).status_code == 200
+            await write_configuration(300, 480)
+            runtime._reload_requested.set()
+            assert await asyncio.wait_for(stopped.get(), timeout=5) is first_service
+            second_service = await asyncio.wait_for(started.get(), timeout=5)
+            assert second_service is not first_service
+            for _ in range(250):
+                if (await read_state(paths)).generation == 2:
+                    break
+                await asyncio.sleep(0.02)
+            else:
+                pytest.fail("Server did not reload the session runtime")
+            assert (await client.get(f"{url}/v1/sessions/me", headers=headers)).status_code == 200
+            rotated = await client.post(f"{url}/v1/sessions/refresh", json={"refresh_token": issued.refresh_token})
+            assert rotated.status_code == 200
+            credentials = rotated.json()
+            access_expiry = datetime.fromisoformat(credentials["access_expires_at"])
+            refresh_expiry = datetime.fromisoformat(credentials["refresh_expires_at"])
+            assert (refresh_expiry - access_expiry).total_seconds() == 180
+            assert (access_expiry - issued.access_expires_at).total_seconds() >= 179
+        runtime._shutdown_requested.set()
+        await asyncio.wait_for(serving, timeout=5)
+        assert await asyncio.wait_for(stopped.get(), timeout=5) is second_service
+        assert (await read_state(paths)).state == "stopped"
+        assert started.empty() and stopped.empty()
+    finally:
+        runtime._shutdown_requested.set()
+        if not serving.done():
+            await asyncio.wait_for(serving, timeout=5)

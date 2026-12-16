@@ -23,6 +23,8 @@ CONFIGURATION_SCAFFOLD = """# auth-guide administration configuration
 # log_cli = true  # Set false to suppress file and syslog handlers for CLI commands.
 # file_log_format = \"%(asctime)s - %(name)s - %(levelname)s - %(message)s\"
 # redactor_file = \"\"  # Optional path to ordered logging-redaction substitutions.
+# session_access_seconds = 86400
+# session_refresh_seconds = 129600
 """
 
 
@@ -43,6 +45,8 @@ class CLIConfiguration:
     storage_root: Path
     namespace: str = DEFAULT_NAMESPACE
     redactor_file: Path | None = None
+    session_access_seconds: int = 86400
+    session_refresh_seconds: int = 129600
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +129,8 @@ def resolve_configuration(
         console_log_format=_resolve_string(None, None, values.get("console_log_format"), DEFAULT_CONSOLE_LOG_FORMAT),
         file_log_format=_resolve_string(None, None, values.get("file_log_format"), DEFAULT_FILE_LOG_FORMAT),
         redactor_file=_resolve_redactor_file(values.get("redactor_file"), configuration_file),
+        session_access_seconds=_positive_seconds(values, "session_access_seconds", 86400),
+        session_refresh_seconds=_positive_seconds(values, "session_refresh_seconds", 129600),
         storage_root=storage_root or configuration_file.parent,
         namespace=namespace,
     )
@@ -208,3 +214,10 @@ def create_configuration_file(configuration_file: Path) -> None:
     configuration_file.parent.mkdir(parents=True, exist_ok=True)
     with configuration_file.open("x", encoding="utf-8") as stream:
         stream.write(CONFIGURATION_SCAFFOLD)
+
+
+def _positive_seconds(values: dict, name: str, default: int) -> int:
+    value = values.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
