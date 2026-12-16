@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "committed",
+  "status": "complete",
   "created_at": 1797391231,
   "activated_at": 1797422396,
   "progress": {
@@ -12,16 +12,23 @@
     "status": "pass"
   },
   "review": {
-    "status": "pass"
+    "status": "resolved",
+    "findings": 0
   },
   "delivery": {
     "reference": "https://github.com/deeprave/auth-guide/pull/48",
     "head_branch": "feature/UT-469-add-email-verification",
     "target_branch": "main",
-    "commit": "cb277c074db499abe685b2e7d196599d1f2f68fb"
+    "commit": "cb277c074db499abe685b2e7d196599d1f2f68fb",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/48",
+      "head_branch": "feature/UT-469-add-email-verification",
+      "target_branch": "main"
+    }
   },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797426146,
-  "revision_note": "Safe verification GET transfers code to login; authenticated login owns account-bound consumption."
+  "updated_at": 1797453036,
+  "revision_note": "Safe verification GET transfers code to login; authenticated login owns account-bound consumption.",
+  "archived_at": 1797453074
 }
