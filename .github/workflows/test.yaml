@@ -7,10 +7,51 @@ on:
     branches: [main]
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
+  classify:
+    runs-on: ubuntu-latest
+    outputs:
+      specle_only: ${{ steps.classify.outputs.specle_only }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Classify pull request update
+        id: classify
+        env:
+          EVENT_ACTION: ${{ github.event.action }}
+          BEFORE: ${{ github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          specle_only=false
+          if [[ "$EVENT_ACTION" == synchronize && -n "$BEFORE" && -n "$HEAD" && -n "$BASE" ]]; then
+            git fetch --no-tags origin "$BEFORE" "$HEAD" "$BASE"
+            if git merge-base --is-ancestor "$BASE" "$BEFORE" && git merge-base --is-ancestor "$BEFORE" "$HEAD"; then
+              git diff --no-renames --name-only -z "$BEFORE" "$HEAD" > "$RUNNER_TEMP/changed-paths"
+              found=false
+              only_specle=true
+              while IFS= read -r -d '' path; do
+                found=true
+                [[ "$path" == .specle/* ]] || only_specle=false
+              done < "$RUNNER_TEMP/changed-paths"
+              if [[ "$found" == true && "$only_specle" == true ]] && \
+                gh api "repos/$REPOSITORY/actions/runs?head_sha=$BEFORE&event=pull_request&status=completed&per_page=100" \
+                  --jq 'any(.workflow_runs[]; .name == "Test" and .conclusion == "success")' | grep -qx true; then
+                specle_only=true
+              fi
+            fi
+          fi
+          echo "specle_only=$specle_only" >> "$GITHUB_OUTPUT"
+
   test:
+    if: github.event_name == 'push' || needs.classify.outputs.specle_only != 'true'
+    needs: classify
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -71,10 +112,18 @@ jobs:
   verify:
     name: Verify
     if: ${{ always() }}
-    needs: [test]
+    needs: [classify, test]
     runs-on: ubuntu-latest
     steps:
-      - name: Require the full test matrix
+      - name: Require applicable checks
         env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          SPECLE_ONLY: ${{ needs.classify.outputs.specle_only }}
           TEST_RESULT: ${{ needs.test.result }}
-        run: test "$TEST_RESULT" = success
+        run: |
+          [[ "$CLASSIFY_RESULT" == success ]] || exit 1
+          if [[ "$SPECLE_ONLY" == true ]]; then
+            [[ "$TEST_RESULT" == skipped ]]
+          else
+            [[ "$TEST_RESULT" == success ]]
+          fi
