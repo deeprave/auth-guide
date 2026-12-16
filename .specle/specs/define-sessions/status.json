@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "approved",
+  "status": "committed",
   "created_at": 1797391231,
   "activated_at": 1797393527,
   "progress": {
@@ -13,18 +13,18 @@
     "note": "Python 3.12\u20133.15 full suites and configured quality gates passed."
   },
   "review": {
-    "status": "pass",
+    "status": "resolved",
     "findings": 0,
-    "note": "Independent review approved PR feedback follow-up."
+    "note": "PR review decisions completed and replied to; independent review approved follow-up."
   },
   "delivery": {
     "reference": "https://github.com/deeprave/auth-guide/pull/43",
     "head_branch": "feature/UT-464-define-sessions",
     "target_branch": "main",
-    "commit": "e00fd9d1caf80a8bbe12d74965a3852ea95e2955"
+    "commit": "0498d19"
   },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797403543,
+  "updated_at": 1797403627,
   "revision_note": "SC-6 and SC-7: align session-token listing scopes and strengthen restored-grant test."
 }
