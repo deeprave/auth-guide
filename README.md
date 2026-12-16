@@ -144,3 +144,32 @@ Run `auth-guide --help` or `auth-guide COMMAND --help` for command-specific opti
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+### SMTP delivery configuration
+
+SMTP delivery is optional. Configure it in the selected provider TOML file:
+
+```toml
+[smtp]
+host = { keyring = "smtp-host" } # A literal hostname is also supported.
+port = 587
+sender = "auth-guide@example.com"
+tls = "starttls" # Use "implicit" for TLS from connection establishment.
+username = { keyring = "smtp-username" } # A literal username is also supported.
+password = { keyring = "smtp-password" }
+timeout = 30
+```
+
+Host, sender and username may be literals or `smtp-`-prefixed keyring references. The password must be a keyring reference. Omit both username and password when authentication is not required. TLS is mandatory; the SMTP server certificate and hostname are verified using system trust. Delivery success means the server accepted all recipients, not that the messages reached them.
+
+Manage keyring entries using the selected provider namespace. Each value is entered at a hidden prompt:
+
+```console
+auth-guide --namespace dev secret create smtp-host
+auth-guide --namespace dev secret create smtp-username
+auth-guide --namespace dev secret create smtp-password
+auth-guide --namespace dev secret set smtp-password
+auth-guide --namespace dev secret delete smtp-password
+```
+
+Different namespaces select distinct keyring entries even when they use the same configuration file and keyring backend. Keyring changes take effect when the provider starts or reloads its configuration.

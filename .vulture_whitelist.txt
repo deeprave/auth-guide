@@ -64,3 +64,6 @@ _.refresh_session
 _.logout_session
 _.database
 _.handle_validation_error
+_.create_secret
+_.set_secret
+_.delete_secret

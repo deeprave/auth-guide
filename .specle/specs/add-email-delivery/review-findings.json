@@ -1,0 +1,150 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797413353,
+      "implementation_revision": "sha256:70cbd1edb589fa2828be47d16fbdbcd041e747f904d732502d48c16f2bb0673c",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797414097,
+      "implementation_revision": "sha256:779d9edc42a0b7faad0235c19ca52ab2733ceea649de5fb5e49bad2fd97f63b1",
+      "outcome": "approve"
+    },
+    {
+      "id": "review-2axis-spec-1",
+      "system": "local",
+      "kind": "spec-axis-review",
+      "reviewed_at": 1797414227,
+      "implementation_revision": "sha256:779d9edc42a0b7faad0235c19ca52ab2733ceea649de5fb5e49bad2fd97f63b1"
+    },
+    {
+      "id": "independent-review-3",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797414406,
+      "implementation_revision": "sha256:65c7ef001f29aa0cc32ef107fda530af0d20335c51a0c687166660db517b2bb1",
+      "outcome": "approve"
+    }
+  ],
+  "items": [
+    {
+      "id": "IR-1",
+      "source_id": "independent-review-1",
+      "severity": "P2",
+      "description": "System trust can be overridden through CA environment variables when using the public SMTP interface directly.",
+      "evidence": [
+        "src/auth_guide/email_delivery.py:51",
+        "src/auth_guide/cli/__init__.py:123"
+      ],
+      "analysis": "The CLI clears CA overrides, but truststore on Linux consults them during TLS setup; direct interface and runtime callers do not necessarily run the CLI.",
+      "recommendation": "Enforce system trust independently of the CLI and add a regression test covering direct calls with CA overrides.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Accepted: SMTP must enforce native system trust for direct callers as well as CLI-started providers.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-email-delivery"
+      },
+      "outcome": "SMTP uses explicit OpenSSL system trust paths on non-native platforms and ignores CA environment overrides for direct calls."
+    },
+    {
+      "id": "IR-2",
+      "source_id": "independent-review-1",
+      "severity": "P2",
+      "description": "An unsupported TLS mode supplied directly to the public SMTP interface can disable both TLS modes.",
+      "evidence": [
+        "src/auth_guide/email_delivery.py:49"
+      ],
+      "analysis": "TOML parsing rejects invalid modes, but direct construction of resolved settings is unchecked and maps an unknown mode to plaintext.",
+      "recommendation": "Reject unsupported modes at the transport boundary before opening a connection and cover this with a test.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Accepted: invalid SMTP TLS modes must fail before any connection is attempted.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-email-delivery"
+      },
+      "outcome": "Unsupported TLS modes fail before SMTP client creation."
+    },
+    {
+      "id": "SA-1",
+      "source_id": "review-2axis-spec-1",
+      "severity": "P3",
+      "description": "Keyring-backed SMTP authentication values may resolve to empty strings without configuration validation.",
+      "evidence": [
+        "src/auth_guide/email_delivery.py:126",
+        ".specle/specs/add-email-delivery/design.md:15",
+        "src/auth_guide/cli/config.py:185"
+      ],
+      "analysis": "The parser requires username and password references as a pair and rejects blank literal usernames, but the resolver checks only host and sender. Empty keyring values reach SMTP authentication. The specification does not explicitly prohibit empty passwords, so the desired contract requires a decision.",
+      "recommendation": "Reject an empty resolved authentication username and password at startup, with secret-safe errors and behavioural tests; alternatively establish a different contract for empty passwords.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Accepted: reject empty resolved SMTP authentication usernames and passwords during startup, with secret-safe errors.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-email-delivery"
+      },
+      "outcome": "Resolved SMTP authentication usernames and passwords must be non-empty; errors are secret-safe and omitted authentication is supported."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "follow-up-complete",
+      "resolved_at": 1797414102,
+      "source_ids": [
+        "independent-review-1"
+      ],
+      "item_ids": [
+        "IR-1",
+        "IR-2"
+      ],
+      "counts": {
+        "total": 2,
+        "accepted": 2,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 2,
+        "completed": 2,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "follow-up-complete",
+      "resolved_at": 1797414406,
+      "source_ids": [
+        "review-2axis-spec-1"
+      ],
+      "item_ids": [
+        "SA-1"
+      ],
+      "counts": {
+        "total": 1,
+        "accepted": 1,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 1,
+        "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
+}

@@ -1,6 +1,10 @@
 # Requirements
 
-1. The provider can send an application message using configurable SMTP server and sender settings and authentication where configured. TLS is required; delivery must not fall back to cleartext.
+1. The provider can send an application message using configurable SMTP server and sender settings and authentication where configured. Support both STARTTLS and implicit TLS; delivery must require the selected TLS mode and must not fall back to cleartext.
 2. Delivery exposes a public asynchronous interface consistent with the project's async-first rules. No blocking operations are hidden in callers; an appropriate owned boundary is established if the chosen dependency lacks a suitable async API.
 3. A reported success means the SMTP server accepted the message, not that the recipient received it. Failure is reported to the caller without claiming success.
 4. SMTP credentials, verification secrets, passwords and bearer tokens are not exposed in logs or errors. Tests cover TLS enforcement and successful and unsuccessful outcomes.
+5. SMTP configuration supports keyring-backed settings beyond the password, including the SMTP host and authentication email. Resolve keyring entries through the existing provider namespace, so instances sharing configuration and a keyring backend can use distinct values when their namespaces differ. SMTP passwords must be keyring-only; other applicable settings can be literal values or keyring references.
+6. Provide CLI management to create, update and remove named keyring values used by SMTP configuration, reusing the existing namespace-scoped secret provider. SMTP keyring entry names use an `smtp` prefix so they are readily identifiable. Secret values must not be exposed in command output or logs.
+7. Validate SMTP server certificates and hostnames using the operating system trust store, rather than Certifi or bundled CA certificates, for both TLS modes. Environment-provided CA overrides must not replace system trust.
+8. When SMTP authentication is configured, the resolved username and password must both be non-empty. An empty value fails provider startup with a secret-safe error; omitting both continues to disable SMTP authentication.

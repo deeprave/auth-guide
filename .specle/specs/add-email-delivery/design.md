@@ -1,0 +1,27 @@
+# Design
+
+## Overview and capability impact
+
+Add an optional, reusable asynchronous SMTP delivery service and configuration. Operators manage namespace-scoped keyring entries locally through reusable CLI commands. No verification or notification policy is introduced. The proposed **Provider email delivery** capability is added; **Provider administration cli** is updated to allow local keyring administration as a second local operation alongside initialisation. **Platform secret provider** retains its existing namespace and worker semantics.
+
+## Architecture
+
+Configuration file → typed optional SMTP settings → existing provider runtime → async delivery service → SMTP server. The existing provider-owned `PlatformSecretProvider` resolves references using the configured namespace. CLI keyring commands use the same provider with a locally owned lifecycle and do not require an API connection. An unconfigured SMTP service leaves existing provider operation intact. Reloaded provider configuration follows the existing runtime generation lifecycle.
+
+Reuse the existing `CertificateOperations` worker as the owned boundary for SMTP TLS work: run the async SMTP operation on its worker event loop, propagate cancellation, and share its lifecycle with the provider authority. This is necessary because system trust is configured when TLS wraps the connection, not merely when the context is created. The serial worker also serialises SMTP operations with certificate work. Use an async SMTP client with certificate and hostname validation enabled and an explicitly supplied native system-trust context, following the existing `truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)` used by the management client. Do not use Certifi or bundled CA certificates. Enforce system trust inside the SMTP boundary for every caller, including direct API and runtime callers, without relying on CLI environment cleanup. `SSL_CERT_FILE` and `SSL_CERT_DIR` must not replace system trust, including on Linux; avoid process-wide environment mutation. Validate the TLS mode at the transport boundary before constructing or connecting a client, rejecting all unsupported values. Explicitly require STARTTLS for the STARTTLS mode; use TLS from connection establishment for implicit TLS. Never retry using plaintext. Authenticate and transmit mail only after TLS is established. Disconnect and release resources after delivery, including on error or cancellation.
+
+## Configuration and interface
+
+Extend the existing selected TOML file with an optional `[smtp]` table: host, port, sender, transport mode, optional authentication email and password reference, and timeout. Model non-secret values as literals or explicit keyring references, including host and authentication email; password accepts a keyring reference only. An explicit reference representation such as `{ keyring = "smtp-password" }` avoids interpreting literal text as a secret reference. Validate complete configuration and required authentication pairs, reject invalid or plaintext password settings, and report unresolved references without their values. At provider startup, reject an empty resolved authentication username or password with a secret-safe error; absent authentication remains valid. SMTP keyring names use the `smtp` prefix; a shared file paired with different selected namespaces resolves independent entries. Use the existing namespace precedence unchanged.
+
+Expose an async send operation accepting sender/recipient and message data, with a clear success or failure result. Success indicates server acceptance for all intended recipients, not final delivery. A rejected or partially refused recipient is reported as failure without reporting message contents or credentials. Mail composition and token creation remain callers' responsibilities.
+
+Provide local, reusable CLI operations to create, update and remove named keyring entries using hidden input for values and existing namespace selection. SMTP references use identifiable `smtp`-prefixed names. Do not place values in arguments, ordinary output or logs. Command help remains local and does not resolve credentials. Retain the secret provider's create-versus-replace and missing-entry error semantics.
+
+## Errors and output
+
+Fail configuration or delivery safely on invalid configuration, missing entries, keyring failure, DNS or connection failure, timeout, certificate validation failure, absent STARTTLS, authentication failure, and recipient or SMTP rejection. Use sanitised application-owned messages and avoid logging raw dependency responses or message content. CLI success reports the operation and reference only; errors do not reveal values. No automatic retry or fallback is implied.
+
+## Test strategy
+
+Exercise observable configuration and namespace isolation, hidden CLI input and local help, keyring create/update/remove, encrypted SMTP authentication and acceptance with each TLS mode, failed upgrade, hostname and certificate verification, system trust versus bundled and environment-overridden roots for direct callers without CLI initialisation, invalid TLS mode before connection, missing or empty resolved authentication secrets, failure and partial rejection, and cancellation/resource cleanup. Use a controllable async SMTP service or appropriate transport fixtures, with behavioural tests rather than assertions on documentation. Run focused tests, then project CI checks and pre-commit gates as applicable.

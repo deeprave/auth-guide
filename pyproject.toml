@@ -21,6 +21,7 @@ classifiers = [
     "Topic :: Security",
 ]
 dependencies = [
+    "aiosmtplib>=5.0.0",
     "anyio>=4.15.1",
     "argon2-cffi>=25.1.0",
     "click>=8.5.0",

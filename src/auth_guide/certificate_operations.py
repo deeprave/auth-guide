@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import queue
 import threading
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TypeVar, cast
 
@@ -100,6 +100,44 @@ class CertificateOperations:
         if outcome.error is not None:
             raise outcome.error
         return cast(ResultT, outcome.value)
+
+    async def call_async(self, operation: Callable[[], Awaitable[ResultT]]) -> ResultT:
+        """Run async TLS work on the owned worker and propagate cancellation."""
+        lock = threading.Lock()
+        cancelled = False
+        worker_loop: asyncio.AbstractEventLoop | None = None
+        worker_task: asyncio.Task[ResultT] | None = None
+
+        async def run_operation() -> ResultT:
+            nonlocal worker_loop, worker_task
+            with lock:
+                if cancelled:
+                    raise asyncio.CancelledError
+                worker_loop = asyncio.get_running_loop()
+                worker_task = asyncio.current_task()
+            try:
+                return await operation()
+            finally:
+                with lock:
+                    worker_loop = None
+                    worker_task = None
+
+        def run_on_worker() -> ResultT:
+            return asyncio.run(run_operation())
+
+        pending = asyncio.create_task(self.call(run_on_worker))
+        try:
+            return await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            with lock:
+                cancelled = True
+                if worker_loop is not None and worker_task is not None:
+                    worker_loop.call_soon_threadsafe(worker_task.cancel)
+            try:
+                await asyncio.shield(pending)
+            except BaseException:
+                pass
+            raise
 
     def _run(self) -> None:
         stop: _Stop | None = None

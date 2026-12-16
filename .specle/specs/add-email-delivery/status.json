@@ -1,17 +1,25 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "defined",
+  "status": "approved",
   "created_at": 1797391231,
-  "activated_at": null,
-  "progress": {},
+  "activated_at": 1797408517,
+  "progress": {
+    "tasks_completed": 11,
+    "tasks_total": 11
+  },
   "verification": {
-    "status": "not-run"
+    "status": "pass",
+    "note": "Full Python 3.13 suite and focused regression tests on 3.12, 3.14 and 3.15 passed; prior full suites passed on each. Ruff, ty, Bandit, build and Specle validation passed. Pre-commit remains due before merge."
   },
   "review": {
-    "status": "not-run"
+    "status": "resolved",
+    "findings": 0,
+    "note": "SA-1 fixed, verified and independently approved."
   },
   "delivery": null,
   "relationships": [],
-  "dependencies": []
+  "dependencies": [],
+  "updated_at": 1797414406,
+  "revision_note": "SA-1: reject empty resolved SMTP authentication usernames and passwords."
 }

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from auth_guide.config_paths import get_auth_config_dir
 from auth_guide.provider import DEFAULT_NAMESPACE, validate_namespace
+from auth_guide.secrets import SecretReference
 
 DEFAULT_ADDRESS = "https://localhost:8443"
 DEFAULT_CONSOLE_LOG_FORMAT = "%(message)s"
@@ -25,7 +26,28 @@ CONFIGURATION_SCAFFOLD = """# auth-guide administration configuration
 # redactor_file = \"\"  # Optional path to ordered logging-redaction substitutions.
 # session_access_seconds = 86400
 # session_refresh_seconds = 129600
+# [smtp]
+# host = { keyring = "smtp-host" }  # A literal hostname is also supported.
+# port = 587
+# sender = "service@example.com"
+# tls = "starttls"  # Or "implicit".
+# username = { keyring = "smtp-username" }  # A literal username is also supported.
+# password = { keyring = "smtp-password" }
+# timeout = 30
 """
+
+
+@dataclass(frozen=True, slots=True)
+class SMTPConfiguration:
+    """Non-secret SMTP settings and references to namespace-owned values."""
+
+    host: str | SecretReference
+    sender: str | SecretReference
+    port: int
+    tls: str
+    username: str | SecretReference | None
+    password: SecretReference | None
+    timeout: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +69,7 @@ class CLIConfiguration:
     redactor_file: Path | None = None
     session_access_seconds: int = 86400
     session_refresh_seconds: int = 129600
+    smtp: SMTPConfiguration | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,8 +154,47 @@ def resolve_configuration(
         redactor_file=_resolve_redactor_file(values.get("redactor_file"), configuration_file),
         session_access_seconds=_positive_seconds(values, "session_access_seconds", 86400),
         session_refresh_seconds=_positive_seconds(values, "session_refresh_seconds", 129600),
+        smtp=_smtp_configuration(values.get("smtp")),
         storage_root=storage_root or configuration_file.parent,
         namespace=namespace,
+    )
+
+
+def _smtp_value(value: object, name: str, *, reference_only: bool = False) -> str | SecretReference:
+    if isinstance(value, dict) and set(value) == {"keyring"}:
+        reference = value["keyring"]
+        if isinstance(reference, str) and reference.startswith("smtp-") and reference.strip() == reference:
+            return SecretReference(reference)
+    if not reference_only and isinstance(value, str) and value.strip():
+        return value
+    raise ValueError(f"Invalid SMTP {name}")
+
+
+def _smtp_configuration(value: object) -> SMTPConfiguration | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ValueError("SMTP configuration must be a table")
+    mode = value.get("tls", "starttls")
+    if mode not in ("starttls", "implicit"):
+        raise ValueError("Invalid SMTP TLS mode")
+    port = value.get("port", 587 if mode == "starttls" else 465)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("Invalid SMTP port")
+    timeout = _positive_seconds(value, "timeout", 30)
+    username, password = value.get("username"), value.get("password")
+    if (username is None) != (password is None):
+        raise ValueError("SMTP authentication requires username and password")
+    password_reference = None if password is None else _smtp_value(password, "password", reference_only=True)
+    assert password_reference is None or isinstance(password_reference, SecretReference)
+    return SMTPConfiguration(
+        host=_smtp_value(value.get("host"), "host"),
+        sender=_smtp_value(value.get("sender"), "sender"),
+        port=port,
+        tls=mode,
+        username=None if username is None else _smtp_value(username, "username"),
+        password=password_reference,
+        timeout=timeout,
     )
 
 

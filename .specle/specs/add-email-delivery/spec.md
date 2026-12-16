@@ -6,7 +6,7 @@ Verification and security notifications require provider-owned mail delivery. Es
 
 ## Scope and boundaries
 
-Provide SMTP delivery with TLS required and configuration for server, sender and applicable authentication. SMTP transport choice is confirmed; TLS mode, configuration shape, credential handling, timeouts and operational details require design. This spec does not add verification or password-change policy.
+Provide SMTP delivery with STARTTLS and implicit TLS, no cleartext fallback, system CA certificate verification, and configuration for server, sender and applicable authentication. SMTP transport choice is confirmed. Configuration can source settings from the existing namespace-scoped keyring, including the host and authentication email; passwords are keyring-only while other applicable settings may be literals or keyring references. When SMTP authentication is configured, its resolved username and password must be non-empty. Provide CLI management for SMTP keyring values using the existing namespace-scoped secret provider; SMTP entry names use an `smtp` prefix. Configuration syntax, the precise key naming and command interface, timeouts and operational details require design. This spec does not add verification or password-change policy.
 
 ## Verification direction
 
