@@ -45,3 +45,18 @@ timezone with a 422 response identifying the timezone requirement.
 ### Scenario: A naive account expiry is supplied
 - **WHEN** account creation receives an ISO-8601 timestamp without a timezone
 - **THEN** the provider responds with 422 and identifies the missing timezone
+
+## Requirement: Session management operations
+
+The HTTPS management API SHALL provide session inspection, refresh and logout.
+It SHALL return generic credential errors, avoid exposing credentials in URLs or
+errors, and set no-store on responses containing newly issued credentials. It
+SHALL NOT expose a public session-creation operation.
+
+### Scenario: A malformed refresh credential is supplied
+- **WHEN** a refresh credential has a non-string JSON type, even with other validation errors
+- **THEN** the API returns generic 401 without echoing the credential
+
+### Scenario: A refresh credential is used concurrently
+- **WHEN** the same refresh credential is presented concurrently
+- **THEN** at most one rotation succeeds and reuse revokes the session

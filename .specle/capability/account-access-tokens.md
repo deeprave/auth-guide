@@ -8,8 +8,8 @@ Issue, delegate, list, label, and revoke opaque account-bound bearer tokens.
 
 The provider SHALL issue `agt_`-prefixed opaque 256-bit bearers, persist only a
 SHA-256 verifier and non-secret metadata, and return the raw value only on
-creation. Tokens SHALL not expire and remain valid until revoked or their owner
-becomes inactive.
+creation. User-generated tokens SHALL not expire and remain valid until revoked or their owner
+becomes inactive. Session-specific tokens SHALL follow their associated session lifecycle.
 
 ### Scenario: A token is issued
 - **WHEN** the provider creates an access token
@@ -23,8 +23,9 @@ becomes inactive.
 
 Accounts MAY hold multiple labelled tokens. Labels are required and are the only
 mutable property; scopes, verifiers, and raw values are immutable. Revocation
-SHALL permanently delete a token. Replacement is create-then-revoke and SHALL
-not be atomic. Listings SHALL return all visible non-secret metadata.
+SHALL permanently delete a token. For user-generated tokens replacement is create-then-revoke and SHALL
+not be atomic. Listings SHALL return all visible non-secret metadata; session-bound
+token scopes reflect current account grants while independent tokens retain stored scopes.
 
 ### Scenario: A token is revoked
 - **WHEN** its owner or an authorised manager revokes it
@@ -46,3 +47,17 @@ SHALL require `tokens:manage` before the provider resolves it.
 - **WHEN** a caller without `tokens:manage` supplies an account UUID or email
   selector for token listing or issuance
 - **THEN** the provider rejects the request without resolving that selector
+
+## Requirement: Session-bound account tokens
+
+Session-specific account tokens SHALL use the account’s current grants and SHALL
+be rejected when their associated session is missing, expired or revoked. They
+rotate and revoke with the session; user-generated tokens remain independent.
+
+### Scenario: A session-bound token is used after session expiry
+- **WHEN** a session-specific account token is presented after its session ends
+- **THEN** the provider rejects it independently of cleanup timing
+
+### Scenario: An independent token is used
+- **WHEN** a user-generated account token is presented
+- **THEN** its independent validation and revocation behaviour remains in force

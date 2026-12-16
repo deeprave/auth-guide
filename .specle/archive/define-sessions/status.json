@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "committed",
+  "status": "complete",
   "created_at": 1797391231,
   "activated_at": 1797393527,
   "progress": {
@@ -21,10 +21,16 @@
     "reference": "https://github.com/deeprave/auth-guide/pull/43",
     "head_branch": "feature/UT-464-define-sessions",
     "target_branch": "main",
-    "commit": "0498d19"
+    "commit": "0498d19",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/43",
+      "head_branch": "feature/UT-464-define-sessions",
+      "target_branch": "main"
+    }
   },
   "relationships": [],
   "dependencies": [],
   "updated_at": 1797403627,
-  "revision_note": "SC-6 and SC-7: align session-token listing scopes and strengthen restored-grant test."
+  "revision_note": "SC-6 and SC-7: align session-token listing scopes and strengthen restored-grant test.",
+  "archived_at": 1797403812
 }

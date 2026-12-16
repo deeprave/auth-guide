@@ -213,3 +213,13 @@ bearer authentication with credentials issued during explicit provider setup.
 - **WHEN** a provider starts after explicit setup and receives its initial
   administrator bearer over trusted HTTPS
 - **THEN** its management API authenticates that bearer successfully
+
+## Requirement: Session cleanup lifecycle
+
+The provider runtime SHALL configure session credential lifetimes and own an
+asynchronous task that cleans up expired or revoked sessions. The task SHALL
+stop with its runtime generation and restart with a reloaded generation.
+
+### Scenario: The provider reloads
+- **WHEN** a runtime generation stops and a new generation starts
+- **THEN** the previous cleanup task stops and the new generation owns its cleanup task
