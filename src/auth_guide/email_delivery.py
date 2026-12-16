@@ -24,6 +24,22 @@ class EmailDeliveryError(Exception):
     """SMTP delivery failed without exposing server responses or message data."""
 
 
+class EmailDeliveryRejectedError(EmailDeliveryError):
+    """The SMTP server definitely rejected the message."""
+
+
+class EmailDeliveryUncertainError(EmailDeliveryError):
+    """The server may have accepted the message before the response was lost."""
+
+
+class EmailDeliveryPartialError(EmailDeliveryError):
+    """The server accepted the message for only some recipients."""
+
+    def __init__(self, refused_recipients: tuple[str, ...]) -> None:
+        super().__init__("SMTP server accepted the message for only some recipients")
+        self.refused_recipients = refused_recipients
+
+
 def _system_trust_context() -> ssl.SSLContext:
     """Build client trust without allowing process environment CA overrides."""
     if platform_name in ("darwin", "win32"):
@@ -90,14 +106,18 @@ class EmailDelivery:
             tls_context=_system_trust_context(),
         )
         try:
-            await client.connect()
-            refused, _ = await client.send_message(message, sender=config.sender, recipients=recipients)
+            try:
+                await client.connect()
+            except Exception:
+                raise EmailDeliveryError("SMTP connection failed before message submission") from None
+            try:
+                refused, _ = await client.send_message(message, sender=config.sender, recipients=recipients)
+            except (aiosmtplib.SMTPResponseException, aiosmtplib.SMTPRecipientsRefused):
+                raise EmailDeliveryRejectedError("SMTP server rejected the message") from None
+            except Exception:
+                raise EmailDeliveryUncertainError("SMTP message acceptance is uncertain") from None
             if refused:
-                raise EmailDeliveryError("SMTP server refused one or more recipients")
-        except EmailDeliveryError:
-            raise
-        except Exception:
-            raise EmailDeliveryError("SMTP delivery failed") from None
+                raise EmailDeliveryPartialError(tuple(refused))
         finally:
             client.close()
 
@@ -131,12 +151,32 @@ async def resolve_smtp_configuration(
     password = await resolve(configuration.password)
     if (username is not None or password is not None) and (not username or not password):
         raise ValueError("SMTP authentication username and password must not be empty")
+    mode = await resolve(configuration.tls)
+    if mode not in ("starttls", "implicit"):
+        raise ValueError("Invalid SMTP TLS mode")
+
+    async def resolve_number(value: int | SecretReference | None, name: str, default: int) -> int:
+        if isinstance(value, SecretReference):
+            text = await secrets.resolve(value)
+            if not text.isascii() or not text.isdecimal():
+                raise ValueError(f"Invalid SMTP {name}")
+            value = int(text)
+        if value is None:
+            value = default
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise ValueError(f"Invalid SMTP {name}")
+        return value
+
+    port = await resolve_number(configuration.port, "port", 587 if mode == "starttls" else 465)
+    if port > 65535:
+        raise ValueError("Invalid SMTP port")
+    timeout = await resolve_number(configuration.timeout, "timeout", 30)
     return ResolvedSMTPConfiguration(
         host=host,
         sender=sender,
-        port=configuration.port,
-        tls=configuration.tls,
+        port=port,
+        tls=mode,
         username=username,
         password=password,
-        timeout=configuration.timeout,
+        timeout=timeout,
     )

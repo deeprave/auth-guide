@@ -160,7 +160,7 @@ password = { keyring = "smtp-password" }
 timeout = 30
 ```
 
-Host, sender and username may be literals or `smtp-`-prefixed keyring references. The password must be a keyring reference. Omit both username and password when authentication is not required. TLS is mandatory; the SMTP server certificate and hostname are verified using system trust. Delivery success means the server accepted all recipients, not that the messages reached them.
+Host, sender, username, port, TLS mode and timeout may be literals or `smtp-`-prefixed keyring references. Keyring-backed port and timeout values must be positive decimal integers; the TLS mode must be `starttls` or `implicit`. When port is omitted, it defaults to 587 for STARTTLS or 465 for implicit TLS. The password must be a keyring reference. Omit both username and password when authentication is not required. TLS is mandatory; the SMTP server certificate and hostname are verified using system trust. Delivery success means the server accepted all recipients, not that the messages reached them. The async interface distinguishes definite rejection (`EmailDeliveryRejectedError`), partial acceptance (`EmailDeliveryPartialError`, with `refused_recipients`), and uncertain acceptance (`EmailDeliveryUncertainError`). A connection failure during message submission is reported as uncertain because the server may already have accepted it. Callers decide whether to retry; delivery does not retry or deduplicate messages.
 
 Manage keyring entries using the selected provider namespace. Each value is entered at a hidden prompt:
 

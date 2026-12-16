@@ -46,3 +46,16 @@ def test_keyring_backend_error_is_not_exposed(monkeypatch):
     assert "secret backend details" not in result.output
     assert "secret-value" not in result.output
     assert result.exception is not None and "secret backend details" not in str(result.exception)
+
+
+def test_keyring_commands_reject_non_smtp_names_before_prompt_or_mutation(monkeypatch):
+    backend = MemoryKeyring({("dev", "auth-guide-database-key"): "existing-key"})
+    monkeypatch.setattr(
+        cli_module, "PlatformSecretProvider", lambda namespace: PlatformSecretProvider(namespace, backend)
+    )
+    runner = CliRunner()
+    for operation in ("create", "set", "delete"):
+        result = runner.invoke(cli_module.cli, ["--namespace", "dev", "secret", operation, "auth-guide-database-key"])
+        assert result.exit_code != 0
+        assert "Value:" not in result.output
+        assert backend.values == {("dev", "auth-guide-database-key"): "existing-key"}

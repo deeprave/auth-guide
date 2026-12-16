@@ -43,11 +43,11 @@ class SMTPConfiguration:
 
     host: str | SecretReference
     sender: str | SecretReference
-    port: int
-    tls: str
+    port: int | SecretReference | None
+    tls: str | SecretReference
     username: str | SecretReference | None
     password: SecretReference | None
-    timeout: int
+    timeout: int | SecretReference
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,7 +163,12 @@ def resolve_configuration(
 def _smtp_value(value: object, name: str, *, reference_only: bool = False) -> str | SecretReference:
     if isinstance(value, dict) and set(value) == {"keyring"}:
         reference = value["keyring"]
-        if isinstance(reference, str) and reference.startswith("smtp-") and reference.strip() == reference:
+        if (
+            isinstance(reference, str)
+            and reference.startswith("smtp-")
+            and len(reference) > 5
+            and reference.strip() == reference
+        ):
             return SecretReference(reference)
     if not reference_only and isinstance(value, str) and value.strip():
         return value
@@ -175,13 +180,25 @@ def _smtp_configuration(value: object) -> SMTPConfiguration | None:
         return None
     if not isinstance(value, dict):
         raise ValueError("SMTP configuration must be a table")
-    mode = value.get("tls", "starttls")
-    if mode not in ("starttls", "implicit"):
+    mode = _smtp_value(value.get("tls", "starttls"), "TLS mode")
+    if isinstance(mode, str) and mode not in ("starttls", "implicit"):
         raise ValueError("Invalid SMTP TLS mode")
-    port = value.get("port", 587 if mode == "starttls" else 465)
-    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+    port = value.get("port")
+    if isinstance(port, dict):
+        port = _smtp_value(port, "port", reference_only=True)
+    if (
+        port is not None
+        and not isinstance(port, SecretReference)
+        and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535)
+    ):
         raise ValueError("Invalid SMTP port")
-    timeout = _positive_seconds(value, "timeout", 30)
+    timeout = value.get("timeout", 30)
+    if isinstance(timeout, dict):
+        timeout = _smtp_value(timeout, "timeout", reference_only=True)
+    if not isinstance(timeout, SecretReference) and (
+        isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0
+    ):
+        raise ValueError("Invalid SMTP timeout")
     username, password = value.get("username"), value.get("password")
     if (username is None) != (password is None):
         raise ValueError("SMTP authentication requires username and password")

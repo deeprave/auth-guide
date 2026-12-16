@@ -31,6 +31,22 @@
       "reviewed_at": 1797414406,
       "implementation_revision": "sha256:65c7ef001f29aa0cc32ef107fda530af0d20335c51a0c687166660db517b2bb1",
       "outcome": "approve"
+    },
+    {
+      "id": "sourcery-pr46-cebee87",
+      "system": "github",
+      "kind": "pull-request-review",
+      "url": "https://github.com/deeprave/auth-guide/pull/46",
+      "revision": "cebee87af4cc426ea2a38f8e6a7d26303d1a5254",
+      "reviewed_at": 1797416732
+    },
+    {
+      "id": "independent-review-4",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797417391,
+      "implementation_revision": "sha256:16cf063ca04691e1d71f2680ae1abf054a196358ae20027bc1d27978f15957c7",
+      "outcome": "approve"
     }
   ],
   "items": [
@@ -102,6 +118,151 @@
         "target": "add-email-delivery"
       },
       "outcome": "Resolved SMTP authentication usernames and passwords must be non-empty; errors are secret-safe and omitted authentication is supported."
+    },
+    {
+      "id": "SC-1",
+      "source_id": "sourcery-pr46-cebee87",
+      "severity": "P2",
+      "description": "Environment-selected CA overrides system trust",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/46#discussion_r4944095499"
+      ],
+      "analysis": "The code reads openssl_cafile and openssl_capath rather than environment-resolved cafile and capath. Existing direct-call TLS tests cover override rejection.",
+      "recommendation": "Decline as a false positive if this distinction is accepted.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "The implementation uses compiled OpenSSL default paths rather than environment-resolved paths; direct-call regression tests cover CA override rejection."
+    },
+    {
+      "id": "SC-2",
+      "source_id": "sourcery-pr46-cebee87",
+      "severity": "P2",
+      "description": "Generic secret commands can overwrite or remove provider database keys",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/46#discussion_r4944095510"
+      ],
+      "analysis": "Commands accept arbitrary names in the selected namespace, including existing provider-managed references; an operator could destroy access to encrypted data.",
+      "recommendation": "Restrict or otherwise protect provider-managed references, subject to the intended scope of generic keyring management.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Restrict local secret management commands to smtp-prefixed entries to protect provider-managed secrets.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-email-delivery"
+      }
+    },
+    {
+      "id": "SC-3",
+      "source_id": "sourcery-pr46-cebee87",
+      "severity": "P3",
+      "description": "Concurrent CLI secret creation may overwrite an entry",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/46#discussion_r4944095521"
+      ],
+      "analysis": "The create check is serialised only within each provider instance; distinct processes do not share the worker.",
+      "recommendation": "Decide whether simultaneous operator CLI mutations need cross-process protection.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Concurrent creation of the same secret by multiple CLI processes does not warrant cross-process coordination."
+    },
+    {
+      "id": "SC-4",
+      "source_id": "sourcery-pr46-cebee87",
+      "severity": "P2",
+      "description": "TLS success tests fail on Linux",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/46#discussion_r4944095530"
+      ],
+      "analysis": "The issue was reproduced and fixed in commit 0e686f4; all four CI Python jobs have since passed.",
+      "recommendation": "Accept as already fixed and retain the existing CI fix.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Accepted as already addressed by commit 0e686f4, which corrected the TLS test fixture; the subsequent CI matrix passed.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "existing-fix",
+        "execution": "local",
+        "target": "add-email-delivery"
+      },
+      "outcome": "Linux SMTP TLS tests were corrected and the Python 3.12\u20133.15 CI matrix passed."
+    },
+    {
+      "id": "SC-5",
+      "source_id": "sourcery-pr46-cebee87",
+      "severity": "P3",
+      "description": "Retrying an ambiguous SMTP outcome can duplicate mail",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/46#discussion_r4944095538"
+      ],
+      "analysis": "If the server accepts a message and its response is lost, the caller cannot know whether delivery occurred; the service performs no automatic retry.",
+      "recommendation": "Decide whether callers need a distinct ambiguous-outcome contract; deduplication is not currently defined.",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "Distinguish uncertain SMTP outcomes from definite rejection so callers can decide whether to retry; do not add delivery-ID deduplication.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-email-delivery"
+      }
+    },
+    {
+      "id": "SC-6",
+      "source_id": "sourcery-pr46-cebee87",
+      "severity": "P3",
+      "description": "Concurrent credential rotation can produce a mismatched pair",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/46#discussion_r4944095550"
+      ],
+      "analysis": "Username and password are read separately, and independent keyring mutations can interleave with startup or reload.",
+      "recommendation": "Decide whether concurrent paired rotation is supported and how atomicity would be provided.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "The user declined concurrent paired credential-rotation coordination."
+    },
+    {
+      "id": "SC-7",
+      "source_id": "sourcery-pr46-cebee87",
+      "severity": "P3",
+      "description": "SMTP network waits block the shared certificate worker",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/46#discussion_r4944095564"
+      ],
+      "analysis": "The shared serial certificate worker runs each SMTP operation until it completes; concurrent certificate work waits. This was documented during design.",
+      "recommendation": "Assess actual supported concurrent operations before changing the agreed worker architecture.",
+      "state": "decided",
+      "decision": "defer",
+      "route": null,
+      "rationale": "Defer the shared worker concurrency trade-off for now; revisit serial SMTP delivery and shutdown delays later."
+    },
+    {
+      "id": "SC-8",
+      "source_id": "sourcery-pr46-cebee87",
+      "severity": "P3",
+      "description": "Port, TLS mode and timeout do not accept keyring references",
+      "evidence": [
+        "https://github.com/deeprave/auth-guide/pull/46#discussion_r4944095578"
+      ],
+      "analysis": "Host, sender and username accept references; port, TLS and timeout require literals. Requirements say other applicable settings can use references, while examples mention host and authentication email.",
+      "recommendation": "Clarify whether keyring references should extend to these typed settings.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Support namespace-scoped keyring references for SMTP port, TLS mode and timeout, validating resolved values before startup.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-email-delivery"
+      }
     }
   ],
   "resolutions": [

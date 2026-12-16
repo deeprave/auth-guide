@@ -6,7 +6,7 @@ These are proposed changes, not current behaviour. Sources: requirements and des
 
 ### Requirement: Configurable encrypted SMTP delivery
 
-The provider offers an asynchronous SMTP delivery interface with configurable sender and server settings. It supports required STARTTLS and implicit TLS with certificate and hostname validation against the operating system trust store rather than bundled certificates, without plaintext fallback. Environment CA overrides cannot replace system trust. SMTP authentication and message transmission occur only after TLS is established. Successful delivery means server acceptance for all intended recipients, not final recipient delivery.
+The provider offers an asynchronous SMTP delivery interface with configurable sender and server settings. It supports required STARTTLS and implicit TLS with certificate and hostname validation against the operating system trust store rather than bundled certificates, without plaintext fallback. Environment CA overrides cannot replace system trust. SMTP authentication and message transmission occur only after TLS is established. Successful delivery means server acceptance for all intended recipients, not final recipient delivery. Definite rejection, partial acceptance and uncertain acceptance are distinguishable without exposing secrets; automatic retry and deduplication are not provided.
 
 #### Scenario: STARTTLS is unavailable
 
@@ -30,7 +30,7 @@ The provider offers an asynchronous SMTP delivery interface with configurable se
 
 ### Requirement: Namespace-scoped SMTP settings
 
-SMTP passwords are keyring references only; other applicable settings, including host and authentication email, can be literals or keyring references. References resolve using the existing provider namespace; SMTP key names use an `smtp` prefix. Failures and diagnostics do not reveal secret values.
+SMTP passwords are keyring references only; other applicable settings, including host, authentication email, port, TLS mode and timeout, can be literals or keyring references. Typed values are validated after resolution, and the default port follows the resolved TLS mode. References resolve using the existing provider namespace; SMTP key names use an `smtp` prefix. Failures and diagnostics do not reveal secret values.
 
 When authentication is configured, the resolved username and password must be non-empty; an empty value fails startup with a secret-safe error. Omitting both leaves authentication disabled.
 
@@ -46,7 +46,7 @@ When authentication is configured, the resolved username and password must be no
 
 ## Updated: Provider administration cli
 
-Extend local operations to include keyring entry creation, replacement and removal without an API connection, alongside existing first-administrator initialisation and local service preparation. Preserve existing API-only account, password and grant management, local help and secret-safe interaction requirements. Values enter through a hidden prompt or controlled channel and are not included in ordinary output or logs.
+Extend local operations to include `smtp-`-prefixed keyring entry creation, replacement and removal without an API connection, alongside existing first-administrator initialisation and local service preparation. Preserve existing API-only account, password and grant management, local help and secret-safe interaction requirements. Values enter through a hidden prompt or controlled channel and are not included in ordinary output or logs.
 
 #### Scenario: An operator stores an SMTP keyring entry
 

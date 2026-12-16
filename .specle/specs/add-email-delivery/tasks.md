@@ -13,3 +13,7 @@
 - [x] 10. Add a regression test showing an unsupported TLS mode fails before constructing or connecting an SMTP client; enforce the mode at the transport boundary.
 
 - [x] 11. Add behavioural tests for empty resolved SMTP usernames and passwords, safe startup errors and omitted authentication; implement validation in the SMTP settings resolver.
+
+- [x] 12. Add CLI regression tests for rejected non-SMTP names on create, set and delete, without prompting or mutating provider keys; restrict the local secret commands to `smtp-`-prefixed names.
+- [x] 13. Add behavioural tests for keyring-backed SMTP port, TLS mode and timeout, namespace isolation, default port after mode resolution and invalid values; implement resolution and validation before startup.
+- [x] 14. Add SMTP tests for definite rejection, partial recipient acceptance and connection loss after message submission; expose distinct safe outcomes without automatic retries or deduplication.

@@ -1,21 +1,21 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "committed",
+  "status": "approved",
   "created_at": 1797391231,
   "activated_at": 1797408517,
   "progress": {
-    "tasks_completed": 11,
-    "tasks_total": 11
+    "tasks_completed": 14,
+    "tasks_total": 14
   },
   "verification": {
     "status": "pass",
-    "note": "Full Python 3.13 suite and focused regression tests on 3.12, 3.14 and 3.15 passed; prior full suites passed on each. Ruff, ty, Bandit, build and Specle validation passed. Pre-commit remains due before merge."
+    "note": "Python 3.13 full suite (297 passed, 4 skipped); SMTP/keyring tests on 3.12, 3.14 and 3.15; all pre-commit gates, repository type check, package build and Specle validation passed."
   },
   "review": {
-    "status": "resolved",
+    "status": "pass",
     "findings": 0,
-    "note": "SA-1 fixed, verified and independently approved."
+    "note": "Independent review approved SC-2, SC-5 and SC-8 follow-up."
   },
   "delivery": {
     "reference": "https://github.com/deeprave/auth-guide/pull/46",
@@ -25,6 +25,6 @@
   },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797415550,
-  "revision_note": "SA-1: reject empty resolved SMTP authentication usernames and passwords."
+  "updated_at": 1797417391,
+  "revision_note": "SC-2, SC-5 and SC-8: protect provider keys, distinguish uncertain delivery and support typed SMTP keyring references."
 }

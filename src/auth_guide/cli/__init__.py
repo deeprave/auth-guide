@@ -280,7 +280,7 @@ def show_configuration_path(context: click.Context) -> None:
 
 @cli.group("secret")
 def secret() -> None:
-    """Manage provider keyring entries in the selected namespace."""
+    """Manage SMTP keyring entries in the selected namespace."""
 
 
 async def _manage_secret(namespace: str, name: str, operation: str, value: str | None) -> None:
@@ -295,6 +295,8 @@ async def _manage_secret(namespace: str, name: str, operation: str, value: str |
 
 
 def _secret_command(context: click.Context, name: str, operation: str) -> None:
+    if not name.startswith("smtp-") or name.strip() != name or len(name) == len("smtp-"):
+        _operational_failure("SMTP keyring entry names must start with smtp-")
     value = click.prompt("Value", hide_input=True) if operation != "delete" else None
     try:
         anyio.run(_manage_secret, context.obj["configuration"].namespace, name, operation, value)
