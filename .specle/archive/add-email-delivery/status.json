@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "committed",
+  "status": "complete",
   "created_at": 1797391231,
   "activated_at": 1797408517,
   "progress": {
@@ -13,18 +13,24 @@
     "note": "Python 3.13 full suite (297 passed, 4 skipped); SMTP/keyring tests on 3.12, 3.14 and 3.15; all pre-commit gates, repository type check, package build and Specle validation passed."
   },
   "review": {
-    "status": "pass",
+    "status": "resolved",
     "findings": 0,
-    "note": "Independent review approved SC-2, SC-5 and SC-8 follow-up."
+    "note": "PR review decisions reconciled; accepted work delivered and all review threads resolved. Shared-worker trade-off remains deferred."
   },
   "delivery": {
     "reference": "https://github.com/deeprave/auth-guide/pull/46",
     "head_branch": "feature/UT-467-add-email-delivery",
     "target_branch": "main",
-    "commit": "e664a70554aec25eab2e27aa9afcce9c493a9339"
+    "commit": "e664a70554aec25eab2e27aa9afcce9c493a9339",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/46",
+      "head_branch": "feature/UT-467-add-email-delivery",
+      "target_branch": "main"
+    }
   },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797418639,
-  "revision_note": "SC-2, SC-5 and SC-8: protect provider keys, distinguish uncertain delivery and support typed SMTP keyring references."
+  "updated_at": 1797419450,
+  "revision_note": "SC-2, SC-5 and SC-8: protect provider keys, distinguish uncertain delivery and support typed SMTP keyring references.",
+  "archived_at": 1797419486
 }
