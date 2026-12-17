@@ -28,6 +28,7 @@ CONFIGURATION_SCAFFOLD = """# auth-guide administration configuration
 # session_access_seconds = 86400
 # session_refresh_seconds = 129600
 # signup_enabled = false
+# email_template_dir = ""  # Optional local email template overrides.
 # verification_public_url = "https://localhost:8443/v1/email-verification/confirm"
 # login_url = "https://localhost:3000/login"
 # [smtp]
@@ -79,6 +80,7 @@ class CLIConfiguration:
     recovery_public_url: str | None = None
     reset_url: str | None = None
     signup_enabled: bool = False
+    email_template_dir: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +166,7 @@ def resolve_configuration(
         cli_log=_resolve_boolean(cli_log, environment.get("AG_CLILOG"), values.get("log_cli"), True),
         console_log_format=_resolve_string(None, None, values.get("console_log_format"), DEFAULT_CONSOLE_LOG_FORMAT),
         file_log_format=_resolve_string(None, None, values.get("file_log_format"), DEFAULT_FILE_LOG_FORMAT),
-        redactor_file=_resolve_redactor_file(values.get("redactor_file"), configuration_file),
+        redactor_file=_resolve_optional_config_path(values.get("redactor_file"), configuration_file),
         session_access_seconds=_positive_seconds(values, "session_access_seconds", 86400),
         session_refresh_seconds=_positive_seconds(values, "session_refresh_seconds", 129600),
         smtp=_smtp_configuration(values.get("smtp")),
@@ -173,6 +175,7 @@ def resolve_configuration(
         recovery_public_url=recovery_public_url,
         reset_url=reset_url,
         signup_enabled=_signup_enabled(values),
+        email_template_dir=_resolve_optional_config_path(values.get("email_template_dir"), configuration_file),
         storage_root=storage_root or configuration_file.parent,
         namespace=namespace,
     )
@@ -312,8 +315,8 @@ def _resolve_optional_string(
     return value
 
 
-def _resolve_redactor_file(configuration: object | None, configuration_file: Path) -> Path | None:
-    """Resolve an optional rules path from the selected configuration file."""
+def _resolve_optional_config_path(configuration: object | None, configuration_file: Path) -> Path | None:
+    """Resolve an optional path from the selected configuration file."""
     if configuration in (None, ""):
         return None
     if not isinstance(configuration, str):

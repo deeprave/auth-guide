@@ -182,6 +182,14 @@ auth-guide --namespace dev secret delete smtp-password
 
 Different namespaces select distinct keyring entries even when they use the same configuration file and keyring backend. Keyring changes take effect when the provider starts or reloads its configuration.
 
+### Email templates
+
+Verification, password recovery and password-change messages use packaged Mustache templates and a local stylesheet. To customise individual files, set `email_template_dir = "email-templates"` in the provider TOML before `[smtp]`. Relative paths resolve from the configuration file's directory. Missing files fall back individually to the packaged defaults. Assets load on first use and remain cached until the provider restarts or reloads.
+
+The override filenames are `layout.mustache`, `email.css`, and `verification`, `recovery` or `password-changed` followed by `.html.mustache` or `.txt.mustache`. HTML templates can use the `layout` parent and its `body` block. Templates receive `name`, `email` and `url`; `url` is supplied for verification and recovery messages. Use `{{name}}` and `{{url}}` in HTML to escape values, and `{{{name}}}` and `{{{url}}}` in plain text to preserve literal characters. Treat template files as trusted configuration and keep the plain-text and HTML alternatives equivalent.
+
+CSS is inlined locally without fetching remote resources. Default styling follows the management UI's colours and system fonts, with responsive and light/dark rules; individual email clients vary in their support.
+
 ### Email verification
 
 Configure SMTP and both locations in the provider TOML file, before the `[smtp]` section:

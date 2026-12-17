@@ -21,6 +21,7 @@ from auth_guide.accounts.signup import load_signup_dictionary
 from auth_guide.accounts.verification import EmailVerificationService
 from auth_guide.certificate_operations import CertificateOperations
 from auth_guide.email_delivery import EmailDelivery, resolve_smtp_configuration
+from auth_guide.email_templates import EmailRenderer
 from auth_guide.management_api import create_management_application, create_management_server
 from auth_guide.secrets import PlatformSecretProvider, SecretProviderError
 from auth_guide.server.lifecycle import begin_runtime, end_runtime, mark_ready, paths_for
@@ -163,6 +164,7 @@ class ProviderServerRuntime:
                     store = AccountStore(self._settings.config_dir, secrets)
                     cleanup_tasks = []
                     application = None
+                    email_renderer = None
                     try:
                         await store.start()
                         if await store.migration_required():
@@ -175,10 +177,13 @@ class ProviderServerRuntime:
                         delivery = await create_email_delivery(
                             getattr(configuration, "smtp", None), secrets, certificate_operations
                         )
+                        email_renderer = EmailRenderer(overrides=getattr(configuration, "email_template_dir", None))
+                        await email_renderer.__aenter__()
                         verification = EmailVerificationService(
                             delivery,
                             getattr(configuration, "verification_public_url", None),
                             getattr(configuration, "recovery_public_url", None),
+                            email_renderer,
                         )
                         cleanup_tasks.append(asyncio.create_task(verification.run_cleanup()))
                         signup_enabled = getattr(configuration, "signup_enabled", False)
@@ -222,6 +227,8 @@ class ProviderServerRuntime:
                                 await cleanup_task
                         if application is not None:
                             await application.state.delivery_dispatcher.aclose()
+                        if email_renderer is not None:
+                            await email_renderer.aclose()
                         await store.aclose()
         except (
             AccountStoreError,
