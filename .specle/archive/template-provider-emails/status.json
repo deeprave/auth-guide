@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "committed",
+  "status": "complete",
   "created_at": 1797482932,
   "activated_at": 1797496126,
   "progress": {
@@ -19,10 +19,16 @@
     "reference": "https://github.com/deeprave/auth-guide/pull/59",
     "head_branch": "feature/UT-474-template-provider-emails",
     "target_branch": "main",
-    "commit": "9da0cc513f507683d486b71074998f0b95e46c6c"
+    "commit": "9da0cc513f507683d486b71074998f0b95e46c6c",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/59",
+      "head_branch": "feature/UT-474-template-provider-emails",
+      "target_branch": "main"
+    }
   },
   "relationships": [],
   "dependencies": [],
   "updated_at": 1797541927,
-  "revision_note": "Load email assets lazily and invalidate the cache on startup and reload."
+  "revision_note": "Load email assets lazily and invalidate the cache on startup and reload.",
+  "archived_at": 1797542458
 }

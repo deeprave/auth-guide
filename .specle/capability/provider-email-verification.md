@@ -46,3 +46,11 @@ Public signup SHALL initiate email verification immediately using asynchronous d
 ### Scenario: Verification delivery fails
 - **WHEN** a signup verification email is not delivered and the user later submits valid login credentials
 - **THEN** the account remains unverified and the provider requests a replacement verification email
+
+## Requirement: Verification and recovery message rendering
+
+Verification and recovery email SHALL use the shared provider renderer and provide the action link in both plain-text and HTML alternatives. Code issuance, replacement, expiration and asynchronous hand-off remain unchanged.
+
+### Scenario: A verification message is rendered
+- **WHEN** the provider prepares verification email
+- **THEN** its HTML and plain-text alternatives carry the same verification link

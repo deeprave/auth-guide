@@ -44,3 +44,11 @@ Public signup SHALL require a password of at least 12 characters containing uppe
 ### Scenario: A dictionary word is decorated
 - **WHEN** a public signup password becomes a dictionary word after digits and punctuation are removed
 - **THEN** signup is rejected
+
+## Requirement: Password-change notification rendering
+
+Password-change security email SHALL use the shared provider renderer without altering the password, session or asynchronous notification lifecycle.
+
+### Scenario: A password changes
+- **WHEN** a password-change security notification is prepared
+- **THEN** the notification is rendered as a multipart email and handed off using the existing lifecycle

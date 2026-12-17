@@ -43,3 +43,15 @@ When authentication is configured, the resolved username and password must be no
 
 - **WHEN** two instances use the same SMTP references in a shared configuration with different namespaces
 - **THEN** each instance resolves its own namespace's keyring entries
+
+## Requirement: Provider email rendering
+
+The provider SHALL render its email messages using editable Mustache templates with Chevron, including shared parent layouts, and produce multipart plain-text and HTML alternatives. Default templates and a local stylesheet SHALL be packaged with the provider. Assets SHALL be loaded asynchronously on first use, cached and invalidated on startup or reload. The provider SHALL inline local CSS without network access through an owned asynchronous boundary. SMTP transport, TLS, namespace and failure semantics remain unchanged.
+
+### Scenario: An operator customises a layout
+- **WHEN** an operator supplies only a shared-layout override and reloads the provider
+- **THEN** generated email uses that layout and bundled defaults for remaining assets
+
+### Scenario: A client cannot apply dark-mode styling
+- **WHEN** an email client does not support the dark-mode media rules
+- **THEN** the message remains readable using its default styling
