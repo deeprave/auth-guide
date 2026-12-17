@@ -69,3 +69,4 @@ _.set_secret
 _.delete_secret
 _.confirm_email
 _.email_verification
+_.password_login

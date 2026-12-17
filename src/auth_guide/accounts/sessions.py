@@ -44,14 +44,22 @@ class SessionService:
         self.access_lifetime = access_lifetime
         self.refresh_lifetime = refresh_lifetime
 
-    async def create(self, account: AccountRecord) -> SessionCredentials:
-        account = await AccountRecord.including_inactive().get(id=account.id)
-        if not account.is_active:
-            raise ValueError("Account is inactive")
+    async def create(self, account: AccountRecord, *, authenticated_login: bool = False) -> SessionCredentials:
+        authenticated_account = account
         access, refresh = _credential("ags_"), _credential("agr_")
         token = await generate_account_token()
         now = datetime.now(timezone.utc)
         async with in_transaction() as connection:
+            account = await AccountRecord.including_inactive().using_db(connection).get(id=authenticated_account.id)
+            if not account.is_active or (
+                authenticated_login
+                and (
+                    not account.email_verified
+                    or account.email != authenticated_account.email
+                    or account.password_hash != authenticated_account.password_hash
+                )
+            ):
+                raise ValueError("Account is no longer eligible")
             account_token = await AccountTokenRecord.create(
                 id=uuid4(),
                 account=account,

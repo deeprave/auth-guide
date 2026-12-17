@@ -6,7 +6,7 @@ The current account-creation endpoint requires management authority. Provide pub
 
 ## Scope and dependencies
 
-Depends on `add-email-verification` for the email-confirmation flow. Public signup creates an account without grants, starts it unverified, initiates verification and does not create a session. Grant assignment belongs to administrators. Login is a separate operation, not a prerequisite for implementing registration.
+Depends on `add-email-verification` for the email-confirmation flow. Public signup creates an account without grants, starts it unverified with `must_change_password` false, initiates verification and does not create a session. Grant assignment belongs to administrators. Login is a separate operation, not a prerequisite for implementing registration.
 
 Required fields, response wording, duplicate handling and SMTP failure recovery need an explicit public contract. Avoid disclosing credentials or account existence inappropriately.
 

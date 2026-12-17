@@ -47,7 +47,11 @@ Rules should be added for observed log messages and accompanied by a regression 
 
 ## Provider sessions
 
-The provider supports internal session creation for authenticated accounts; it does not expose an HTTP session-creation endpoint. The separate password-login integration is not yet provided. Access and refresh lifetimes are configured in the provider TOML as positive integer `session_access_seconds` and `session_refresh_seconds`, defaulting to 86400 (24 hours) and 129600 (36 hours).
+The provider creates sessions internally after password login; it does not expose an unauthenticated operation that creates a session without verifying credentials. Access and refresh lifetimes are configured in the provider TOML as positive integer `session_access_seconds` and `session_refresh_seconds`, defaulting to 86400 (24 hours) and 129600 (36 hours).
+
+Submit `{"email": "user@example.com", "password": "..."}` to `POST /v1/sessions/login`. If a verification link was followed, the UI can also submit its `verification_code` cookie value as `verification_code`; the password is verified before the one-time code is consumed. A successful response contains `access_token`, `refresh_token`, `account_token`, `access_expires_at`, `refresh_expires_at` and `must_change_password`. The UI handles the password-change flag; the provider does not restrict access based on it. Unknown or inactive accounts, incorrect passwords and invalid verification codes receive a generic 401.
+
+When the email is unverified and no code is supplied, correct credentials trigger a new verification email. A 202 response with `{"status": "verification_email_sent"}` means SMTP accepted the message; no session is created. A replacement invalidates the previous link. A delivery failure returns an error without claiming the email was sent.
 
 A session includes a session access token, refresh token and session-specific account token. Use the account token as the bearer for management API calls. Use the session access token as the bearer for `GET /v1/sessions/me` and `DELETE /v1/sessions/me`; submit the refresh token as `{"refresh_token": "..."}` to `POST /v1/sessions/refresh`. Refresh returns replacement credentials and revokes the previous session-specific account token. Reusing a consumed refresh token revokes the entire session, so clients must coordinate refresh attempts and sign in again after a failed or repeated refresh. Responses containing credentials use `Cache-Control: no-store`.
 
