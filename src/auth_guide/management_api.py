@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from tortoise.exceptions import IntegrityError
+from tortoise.exceptions import DoesNotExist, IntegrityError
 from tortoise.transactions import in_transaction
 from uvicorn import Config, Server
 
@@ -26,7 +26,8 @@ from auth_guide.accounts import (
 )
 from auth_guide.accounts.models import AccountExpiryTimezoneError, normalise_account_email
 from auth_guide.accounts.sessions import SessionService
-from auth_guide.accounts.verification import EmailVerificationService
+from auth_guide.accounts.verification import EmailVerificationService, InactiveVerificationAccountError
+from auth_guide.email_delivery import EmailDeliveryError
 from auth_guide.tls import LocalCertificateAuthority
 
 
@@ -61,6 +62,14 @@ class RequestModel(BaseModel):
     """Reject fields outside the provider's public management contract."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class PasswordLoginRequest(RequestModel):
+    """Credentials for an interactive password login."""
+
+    email: str
+    password: str
+    verification_code: str | None = None
 
 
 class SessionRefreshRequest(RequestModel):
@@ -192,6 +201,8 @@ def create_management_application(
 
     @application.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> Response:
+        if request.url.path == "/v1/sessions/login":
+            return JSONResponse(status_code=422, content={"detail": "Invalid login request"})
         if request.url.path == "/v1/sessions/refresh":
             errors = exc.errors()
             if any(error["loc"] == ("body", "refresh_token") and error["type"] == "string_type" for error in errors):
@@ -270,6 +281,59 @@ def create_management_application(
         """Return the minimal Guide-facing decision for one valid bearer."""
         scopes = ["admin"] if principal.account.has_grant(Grant.GUIDE_ADMIN) else []
         return GuideAuthenticationResponse(account_id=principal.account.id, scopes=scopes)
+
+    @application.post("/v1/sessions/login")
+    async def password_login(
+        request: PasswordLoginRequest, response: Response, store: Annotated[AccountStore, Depends(require_store)]
+    ) -> dict:
+        try:
+            email = await normalise_account_email(request.email)
+        except ValueError:
+            email = None
+        account = (
+            await AccountRecord.including_inactive().get_or_none(email_comparison=email["email_comparison"])
+            if email
+            else None
+        )
+        if not await store.verify_password(account, request.password):
+            raise HTTPException(status_code=401, detail="Login is invalid")
+        if account is None:
+            raise HTTPException(status_code=401, detail="Login is invalid")
+        authenticated_account = account
+        if request.verification_code is not None:
+            if verification_service is None:
+                raise HTTPException(status_code=503, detail="Email verification is unavailable")
+            if not await verification_service.confirm(account, request.verification_code):
+                raise HTTPException(status_code=401, detail="Login is invalid")
+            try:
+                account = await AccountRecord.including_inactive().get(id=account.id)
+            except DoesNotExist:
+                raise HTTPException(status_code=401, detail="Login is invalid") from None
+        if not account.email_verified:
+            if verification_service is None:
+                raise HTTPException(status_code=503, detail="Email verification is unavailable")
+            try:
+                await verification_service.issue(account)
+            except (InactiveVerificationAccountError, DoesNotExist):
+                raise HTTPException(status_code=401, detail="Login is invalid") from None
+            except EmailDeliveryError:
+                raise HTTPException(status_code=503, detail="Verification email could not be sent") from None
+            response.status_code = 202
+            response.headers["Cache-Control"] = "no-store"
+            return {"status": "verification_email_sent"}
+        try:
+            result = await sessions.create(authenticated_account, authenticated_login=True)
+        except (ValueError, DoesNotExist):
+            raise HTTPException(status_code=401, detail="Login is invalid") from None
+        response.headers["Cache-Control"] = "no-store"
+        return {
+            "access_token": result.access_token,
+            "refresh_token": result.refresh_token,
+            "account_token": result.account_token,
+            "access_expires_at": result.access_expires_at,
+            "refresh_expires_at": result.refresh_expires_at,
+            "must_change_password": account.must_change_password,
+        }
 
     @application.get("/v1/sessions/me")
     async def inspect_session(
