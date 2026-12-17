@@ -9,7 +9,221 @@
       "review_phase": "implementation",
       "implementation_revision": "sha256:41d9ca029011b0b09060c78515099633aaf76b0474b08a7c7bec26cd79829261",
       "outcome": "approve"
+    },
+    {
+      "id": "sourcery-4955653497",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653497",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "sourcery-4955653500",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653500",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "sourcery-4955653507",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653507",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "sourcery-4955653508",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653508",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "sourcery-4955653511",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653511",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "sourcery-4955653513",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653513",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "sourcery-4955653517",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653517",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "sourcery-4955653522",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653522",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "sourcery-4955653528",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/50#discussion_r4955653528",
+      "revision": "dd87a8893bca881c0ac80a4401c73a917a14f4f5"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797469834,
+      "review_phase": "review-fixes",
+      "implementation_revision": "sha256:7e2a3f8472fcacdcd5092af9863c45d9e0da1993ccc10e1ca78c8ed91faced59",
+      "outcome": "approve"
     }
   ],
-  "items": []
+  "items": [
+    {
+      "id": "pr50-1",
+      "sources": [
+        "sourcery-4955653497"
+      ],
+      "severity": "P3",
+      "description": "Concurrent verification-code reuse",
+      "evidence": "src/auth_guide/management_api.py:306",
+      "analysis": "Existing confirmation runs inside a transaction and an existing concurrent confirmation test succeeds only once; assess against the supported single-provider deployment.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Existing transactional confirmation and concurrent test cover supported single-provider operation; multiple providers sharing the database are unsupported."
+    },
+    {
+      "id": "pr50-2",
+      "sources": [
+        "sourcery-4955653500"
+      ],
+      "severity": "P3",
+      "description": "Password-change flag can become stale",
+      "evidence": "src/auth_guide/management_api.py:331",
+      "analysis": "Account state can change while the login response is assembled.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Password changes before issuance are detected; an account reset after issuance may change the advisory flag after any response snapshot."
+    },
+    {
+      "id": "pr50-3",
+      "sources": [
+        "sourcery-4955653507"
+      ],
+      "severity": "P3",
+      "description": "Unbounded password verification queue",
+      "evidence": "src/auth_guide/management_api.py:298",
+      "analysis": "Password checks use a serial worker with an unbounded queue; anonymous requests can build a backlog.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Reference implementation; admission control and rate limiting are not established and may be handled externally."
+    },
+    {
+      "id": "pr50-4",
+      "sources": [
+        "sourcery-4955653508"
+      ],
+      "severity": "P3",
+      "description": "Stale credentials can trigger verification emails",
+      "evidence": "src/auth_guide/management_api.py:313",
+      "analysis": "Account state can change between password verification and issuing email.",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "Deactivated or expired accounts must fail login and must never generate a verification link, including when account state changes before issuance.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "add-password-login"
+      }
+    },
+    {
+      "id": "pr50-5",
+      "sources": [
+        "sourcery-4955653511"
+      ],
+      "severity": "P3",
+      "description": "Failed replacement invalidates previous link",
+      "evidence": "src/auth_guide/management_api.py:313",
+      "analysis": "The current requirement explicitly invalidates the old code on replacement even when delivery fails.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "The agreed verification contract always invalidates the old link when a replacement is issued, including delivery failure."
+    },
+    {
+      "id": "pr50-6",
+      "sources": [
+        "sourcery-4955653513"
+      ],
+      "severity": "P3",
+      "description": "Concurrent resends can deliver an invalid link last",
+      "evidence": "src/auth_guide/management_api.py:313",
+      "analysis": "Overlapping issuance and SMTP delivery may complete out of order.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Overlapping login attempts may deliver emails out of order; replacement invalidates the previous link and a new link can be requested."
+    },
+    {
+      "id": "pr50-7",
+      "sources": [
+        "sourcery-4955653517"
+      ],
+      "severity": "P3",
+      "description": "Email address can change while sending verification",
+      "evidence": "src/auth_guide/management_api.py:313",
+      "analysis": "The recipient and code may become stale before SMTP delivery.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Changing the address invalidates the old code; the user can request a new link for the current address."
+    },
+    {
+      "id": "pr50-8",
+      "sources": [
+        "sourcery-4955653522"
+      ],
+      "severity": "P3",
+      "description": "Account deletion during login produces a server error",
+      "evidence": "src/auth_guide/management_api.py:313",
+      "analysis": "Account reload can raise DoesNotExist during a concurrent deletion.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "A concurrent account deletion should result in the generic authentication failure rather than a server error.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "add-password-login"
+      }
+    },
+    {
+      "id": "pr50-9",
+      "sources": [
+        "sourcery-4955653528"
+      ],
+      "severity": "P3",
+      "description": "Rejected login tests do not assert no session is created",
+      "evidence": "tests/test_password_login.py:55",
+      "analysis": "Response assertions do not explicitly verify no session records were created.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Explicitly verify rejected and verification-required outcomes do not create sessions.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "add-password-login"
+      }
+    }
+  ]
 }

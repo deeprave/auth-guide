@@ -1,12 +1,12 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "committed",
+  "status": "approved",
   "created_at": 1797391231,
   "activated_at": 1797466706,
   "progress": {
-    "tasks_completed": 8,
-    "tasks_total": 8
+    "tasks_completed": 11,
+    "tasks_total": 11
   },
   "verification": {
     "status": "pass"
@@ -23,5 +23,6 @@
   },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797468650
+  "updated_at": 1797469834,
+  "revision_note": "Address accepted PR feedback on inactive accounts, concurrent deletion and session absence."
 }

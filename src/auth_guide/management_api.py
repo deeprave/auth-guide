@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from tortoise.exceptions import IntegrityError
+from tortoise.exceptions import DoesNotExist, IntegrityError
 from tortoise.transactions import in_transaction
 from uvicorn import Config, Server
 
@@ -26,7 +26,7 @@ from auth_guide.accounts import (
 )
 from auth_guide.accounts.models import AccountExpiryTimezoneError, normalise_account_email
 from auth_guide.accounts.sessions import SessionService
-from auth_guide.accounts.verification import EmailVerificationService
+from auth_guide.accounts.verification import EmailVerificationService, InactiveVerificationAccountError
 from auth_guide.email_delivery import EmailDeliveryError
 from auth_guide.tls import LocalCertificateAuthority
 
@@ -305,12 +305,17 @@ def create_management_application(
                 raise HTTPException(status_code=503, detail="Email verification is unavailable")
             if not await verification_service.confirm(account, request.verification_code):
                 raise HTTPException(status_code=401, detail="Login is invalid")
-            account = await AccountRecord.including_inactive().get(id=account.id)
+            try:
+                account = await AccountRecord.including_inactive().get(id=account.id)
+            except DoesNotExist:
+                raise HTTPException(status_code=401, detail="Login is invalid") from None
         if not account.email_verified:
             if verification_service is None:
                 raise HTTPException(status_code=503, detail="Email verification is unavailable")
             try:
                 await verification_service.issue(account)
+            except (InactiveVerificationAccountError, DoesNotExist):
+                raise HTTPException(status_code=401, detail="Login is invalid") from None
             except EmailDeliveryError:
                 raise HTTPException(status_code=503, detail="Verification email could not be sent") from None
             response.status_code = 202
@@ -318,7 +323,7 @@ def create_management_application(
             return {"status": "verification_email_sent"}
         try:
             result = await sessions.create(authenticated_account, authenticated_login=True)
-        except ValueError:
+        except (ValueError, DoesNotExist):
             raise HTTPException(status_code=401, detail="Login is invalid") from None
         response.headers["Cache-Control"] = "no-store"
         return {

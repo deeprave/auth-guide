@@ -23,6 +23,10 @@ class Delivery(Protocol):
     async def send(self, message: EmailMessage, recipients: list[str]) -> None: ...
 
 
+class InactiveVerificationAccountError(Exception):
+    """Verification cannot be issued to an inactive account."""
+
+
 class EmailVerificationService:
     """Issue one-time email verification links for trusted internal callers."""
 
@@ -35,6 +39,8 @@ class EmailVerificationService:
         verifier = sha256(nonce.encode("utf-8")).hexdigest()
         async with in_transaction() as connection:
             current = await AccountRecord.including_inactive().using_db(connection).get(id=account.id)
+            if not current.is_active:
+                raise InactiveVerificationAccountError
             await EmailVerificationRecord.filter(account_id=current.id).using_db(connection).delete()
             await EmailVerificationRecord.create(
                 id=uuid4(),

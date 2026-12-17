@@ -11,7 +11,7 @@ Retain all existing management and verification-link requirements. Add an unauth
 
 ### Scenario: A verification email is needed
 
-- **WHEN** a correctly authenticated account has an unverified email and submits no verification code
+- **WHEN** a correctly authenticated account remains active, has an unverified email and submits no verification code
 - **THEN** the provider creates no session and reports that a replacement email was sent only after SMTP acceptance
 
 ### Scenario: A verification code is rejected
@@ -30,7 +30,7 @@ Retain session management and lifecycle requirements. Password login invokes int
 
 ## Updated: provider-email-verification
 
-Retain all existing issuance, replacement and confirmation requirements. Password login verifies credentials before consuming a submitted code or issuing an email; confirmation is bound to the authenticated account and its current email.
+Retain all existing issuance, replacement and confirmation requirements. Password login verifies credentials before consuming a submitted code or issuing an email; confirmation is bound to the authenticated account and its current email. An account that is expired or deactivated before issuance cannot produce a verification link.
 
 ### Scenario: Incorrect credentials accompany a code
 

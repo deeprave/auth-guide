@@ -8,6 +8,7 @@ import pytest
 from tortoise import Tortoise
 
 from auth_guide.accounts import AccountRecord, AccountStore
+from auth_guide.accounts.models import SessionRecord
 from auth_guide.management_api import create_management_application
 
 TEST_CREDENTIAL = "correct password"
@@ -54,6 +55,7 @@ async def test_invalid_credentials_are_rejected_generically(database):
         ]
     assert [response.status_code for response in outcomes] == [401, 401, 401]
     assert outcomes[0].json() == outcomes[1].json() == outcomes[2].json()
+    assert await SessionRecord.all().count() == 0
 
 
 @pytest.mark.anyio
@@ -117,9 +119,11 @@ async def test_login_verifies_code_only_after_password_and_rejects_replay(databa
         assert (await login(account.email, WRONG_CREDENTIAL, "code")).status_code == 401
         assert (await login(other.email, TEST_CREDENTIAL, "code")).status_code == 401
         assert (await login(account.email, TEST_CREDENTIAL, "bad")).status_code == 401
+        assert await SessionRecord.all().count() == 0
         assert (await login(account.email, TEST_CREDENTIAL, "code")).status_code == 200
         assert (await AccountRecord.get(id=account.id)).email_verified
         assert (await login(account.email, TEST_CREDENTIAL, "code")).status_code == 401
+        assert await SessionRecord.all().count() == 1
 
 
 @pytest.mark.anyio
@@ -146,6 +150,7 @@ async def test_expired_code_does_not_allow_login(database):
         )
     assert response.status_code == 401
     assert not (await AccountRecord.get(id=account.id)).email_verified
+    assert await SessionRecord.all().count() == 0
 
 
 @pytest.mark.anyio
@@ -179,6 +184,7 @@ async def test_unverified_login_sends_replacement_only_after_valid_password(data
         second = await login(TEST_CREDENTIAL)
         assert second.json() == {"status": "verification_email_sent"}
         assert len(delivery.messages) == 2
+        assert await SessionRecord.all().count() == 0
         assert not await service.confirm(account, old_code)
 
 
@@ -201,11 +207,11 @@ async def test_verification_delivery_failure_is_not_reported_as_sent(database):
     assert response.status_code >= 400
     assert "secret internal details" not in response.text
     assert "verification_email_sent" not in response.text
+    assert await SessionRecord.all().count() == 0
 
 
 @pytest.mark.anyio
 async def test_email_changed_during_login_cannot_issue_session(database, monkeypatch):
-    from auth_guide.accounts.models import SessionRecord
     from auth_guide.accounts.sessions import SessionService
 
     account = await AccountRecord.create(
@@ -280,3 +286,91 @@ async def test_login_uses_real_account_password_verification(tmp_path):
             assert good.json()["must_change_password"] is True
         finally:
             await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_account_expiring_before_issue_does_not_generate_link(database, monkeypatch):
+    from auth_guide.accounts.models import EmailVerificationRecord
+    from auth_guide.accounts.verification import EmailVerificationService
+
+    class Delivery:
+        sender = "provider@example.com"
+        messages = []
+
+        async def send(self, message, recipients):
+            self.messages.append(message)
+
+    account = await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
+    delivery = Delivery()
+    service = EmailVerificationService(delivery, "https://example.com/verify")
+    original = service.issue
+
+    async def expire_then_issue(current):
+        current.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await current.save(update_fields=["expires_at"])
+        await original(current)
+
+    monkeypatch.setattr(service, "issue", expire_then_issue)
+    app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        response = await client.post("/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL})
+    assert response.status_code == 401
+    assert not delivery.messages
+    assert await EmailVerificationRecord.all().count() == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("stage", ["issue", "confirm", "session"])
+async def test_account_deleted_during_login_returns_generic_failure(database, monkeypatch, stage):
+    from hashlib import sha256
+
+    from auth_guide.accounts.models import EmailVerificationRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.verification import EmailVerificationService
+
+    account = await AccountRecord.create(
+        email="member@example.com", password_hash=PASSWORD_HASH, grants=[], email_verified=stage == "session"
+    )
+    verification = EmailVerificationService(None, "https://example.com/verify")
+    sessions = SessionService()
+    payload = {"email": account.email, "password": TEST_CREDENTIAL}
+    if stage == "confirm":
+        await EmailVerificationRecord.create(
+            account=account,
+            email=account.email,
+            verifier=sha256(b"code").hexdigest(),
+            expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+        )
+        payload["verification_code"] = "code"
+        original = verification.confirm
+
+        async def confirm_then_delete(current, code):
+            result = await original(current, code)
+            await current.delete()
+            return result
+
+        monkeypatch.setattr(verification, "confirm", confirm_then_delete)
+    elif stage == "issue":
+        original_issue = verification.issue
+
+        async def delete_then_issue(current):
+            await current.delete()
+            return await original_issue(current)
+
+        monkeypatch.setattr(verification, "issue", delete_then_issue)
+    else:
+        original_create = sessions.create
+
+        async def delete_then_create(current, **kwargs):
+            await current.delete()
+            return await original_create(current, **kwargs)
+
+        monkeypatch.setattr(sessions, "create", delete_then_create)
+    app = create_management_application(
+        account_store=cast(AccountStore, PasswordStore()), verification_service=verification, session_service=sessions
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        response = await client.post("/v1/sessions/login", json=payload)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Login is invalid"}
+    assert await SessionRecord.all().count() == 0
