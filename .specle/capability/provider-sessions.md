@@ -23,3 +23,11 @@ exposing secrets.
 ### Scenario: A session ends
 - **WHEN** the session is logged out, revoked or expires
 - **THEN** its account token no longer authorises requests and expired state is cleaned up without deleting a still-valid refresh credential
+
+## Requirement: Password-login session issuance
+
+Successful password login invokes internal session creation after credentials and email verification. The returned session-specific account token is limited to the account's current grants. User-generated account tokens have an independent lifecycle.
+
+### Scenario: Password login creates a session
+- **WHEN** an eligible account successfully logs in with its password
+- **THEN** the provider creates the configured session pair and session-bound account token and returns their raw credentials once

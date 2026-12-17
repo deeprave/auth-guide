@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "committed",
+  "status": "complete",
   "created_at": 1797391231,
   "activated_at": 1797466706,
   "progress": {
@@ -19,10 +19,16 @@
     "reference": "https://github.com/deeprave/auth-guide/pull/50",
     "head_branch": "feature/UT-471-add-password-login",
     "target_branch": "main",
-    "commit": "9e03ddf1fb694a7afa9c83803aeb282214e9d5d9"
+    "commit": "9e03ddf1fb694a7afa9c83803aeb282214e9d5d9",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/50",
+      "head_branch": "feature/UT-471-add-password-login",
+      "target_branch": "main"
+    }
   },
   "relationships": [],
   "dependencies": [],
   "updated_at": 1797469927,
-  "revision_note": "Address accepted PR feedback on inactive accounts, concurrent deletion and session absence."
+  "revision_note": "Address accepted PR feedback on inactive accounts, concurrent deletion and session absence.",
+  "archived_at": 1797470095
 }

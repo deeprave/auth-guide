@@ -78,3 +78,19 @@ The provider SHALL expose a safe unauthenticated HTTPS GET that transfers the ve
 ### Scenario: An automated client follows the verification link
 - **WHEN** a client follows the verification GET without submitting a password login
 - **THEN** the account remains unverified and the code remains usable
+
+## Requirement: Password login
+
+The HTTPS management API SHALL accept account email and password at `POST /v1/sessions/login`. It SHALL authenticate an active account and verify its current email before internally creating a session. Successful login returns the session credentials, associated account token and advisory `must_change_password` Boolean without redirecting. Credential-bearing responses use no-store, and errors and logs do not expose passwords, verification codes or bearer credentials. Existing Guide authentication remains unchanged.
+
+### Scenario: Password login succeeds
+- **WHEN** an active account supplies valid credentials and its email is verified or a supplied account-bound verification code is valid
+- **THEN** the API returns session credentials, the associated account token and the password-change flag
+
+### Scenario: Verification email is needed
+- **WHEN** a correctly authenticated account remains active, has an unverified email and supplies no code
+- **THEN** no session is created and the API reports the replacement email sent only after SMTP acceptance
+
+### Scenario: A verification code is rejected
+- **WHEN** a submitted code is invalid, expired, already used or belongs to another account or address
+- **THEN** login is denied even if the email is already verified

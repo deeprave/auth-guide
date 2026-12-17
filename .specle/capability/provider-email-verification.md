@@ -22,3 +22,11 @@ The provider exposes an asynchronous verification service that creates an accoun
 
 - **WHEN** a nonce issued for an earlier address is presented
 - **THEN** it cannot verify the current address
+
+## Requirement: Password-login verification
+
+Password login verifies credentials before consuming a submitted code or issuing a verification email. Confirmation is bound to the authenticated account and its current email. An account that is expired or deactivated before issuance cannot produce a verification link.
+
+### Scenario: Incorrect credentials accompany a code
+- **WHEN** a login submits incorrect credentials and a verification code
+- **THEN** the provider rejects login without consuming the code or issuing a verification email
