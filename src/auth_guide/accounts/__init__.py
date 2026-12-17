@@ -9,6 +9,7 @@ import secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 from anyio import Path as AsyncPath
 from tortoise import Tortoise
@@ -211,7 +212,13 @@ class AccountStore:
         await account.save(update_fields=["password_hash", "must_change_password"])
 
     async def change_password(
-        self, account: AccountRecord, current_password: str, password: str, sessions: Any
+        self,
+        account: AccountRecord,
+        current_password: str,
+        password: str,
+        sessions: Any,
+        *,
+        preserve_token_id: UUID | None = None,
     ) -> bool:
         """Verify and atomically replace a password and revoke account sessions."""
         await self._require_migrated()
@@ -227,7 +234,9 @@ class AccountStore:
             current.password_hash = new_hash
             current.must_change_password = False
             await current.save(using_db=connection, update_fields=["password_hash", "must_change_password"])
-            await sessions.revoke_all(current, connection=connection)
+            await sessions.revoke_all(
+                current, connection=connection, preserve_token_id=preserve_token_id, notify_preserved=True
+            )
         account.password_hash = current.password_hash
         account.must_change_password = current.must_change_password
         return True
@@ -238,7 +247,9 @@ class AccountStore:
         if len(password) < 12:
             raise ValueError("Password is too short")
         verifier = hashlib.sha256(code.encode("utf-8")).hexdigest()
-        if not await EmailVerificationRecord.filter(verifier=verifier, purpose="password_recovery").exists():
+        if not await EmailVerificationRecord.filter(
+            verifier=verifier, purpose="password_recovery", expires_at__gt=datetime.now(timezone.utc)
+        ).exists():
             return None
         new_hash = await self._passwords.hash(password)
         async with in_transaction() as connection:
@@ -269,7 +280,9 @@ class AccountStore:
         account.must_change_password = True
         await account.save()
 
-    async def reset_password(self, account: AccountRecord, password: str, *, sessions: Any = None) -> None:
+    async def reset_password(
+        self, account: AccountRecord, password: str, *, sessions: Any, preserve_token_id: UUID | None = None
+    ) -> None:
         """Replace a managed password and revoke sessions when supplied."""
         await self._require_migrated()
         new_hash = await self._passwords.hash(password)
@@ -278,8 +291,9 @@ class AccountStore:
             current.password_hash = new_hash
             current.must_change_password = True
             await current.save(using_db=connection, update_fields=["password_hash", "must_change_password"])
-            if sessions is not None:
-                await sessions.revoke_all(current, connection=connection)
+            await sessions.revoke_all(
+                current, connection=connection, preserve_token_id=preserve_token_id, notify_preserved=True
+            )
         account.password_hash = current.password_hash
         account.must_change_password = True
 

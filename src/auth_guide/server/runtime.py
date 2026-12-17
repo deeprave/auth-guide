@@ -161,6 +161,7 @@ class ProviderServerRuntime:
                 ):
                     store = AccountStore(self._settings.config_dir, secrets)
                     cleanup_tasks = []
+                    application = None
                     try:
                         await store.start()
                         if await store.migration_required():
@@ -214,6 +215,8 @@ class ProviderServerRuntime:
                         for cleanup_task in cleanup_tasks:
                             with suppress(asyncio.CancelledError):
                                 await cleanup_task
+                        if application is not None:
+                            await application.state.delivery_dispatcher.aclose()
                         await store.aclose()
         except (
             AccountStoreError,

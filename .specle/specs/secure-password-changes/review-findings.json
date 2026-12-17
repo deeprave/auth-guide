@@ -9,7 +9,291 @@
       "review_phase": "implementation",
       "implementation_revision": "sha256:b68e84f7c07362e791e48cbaea69299fddd34250033ecc5877be971bef72b2ed",
       "outcome": "approve"
+    },
+    {
+      "id": "sourcery-4956984634",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984634",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "sourcery-4956984645",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984645",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "sourcery-4956984652",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984652",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "sourcery-4956984658",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984658",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "sourcery-4956984669",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984669",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "sourcery-4956984674",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984674",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "sourcery-4956984683",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984683",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "sourcery-4956984688",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984688",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "sourcery-4956984697",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/51#discussion_r4956984697",
+      "revision": "ec80c9f6101eef056082a2a2100d6d476464958d"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797481593,
+      "review_phase": "review-fixes",
+      "implementation_revision": "sha256:258295b8a11dd76aab3d2f6900f8112eff8af230f2ca486c11a2c3f1e4c21771",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-3",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797483247,
+      "review_phase": "review-fixes",
+      "implementation_revision": "sha256:01b958ecc0d037e09019cd623acc8b232996304b13b8f46cce7335ebde4d3624",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-4",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797484117,
+      "review_phase": "review-fixes",
+      "implementation_revision": "sha256:de4d65cc2f89947bea912ef03ce7d4b59e787af959cf744c59b78d8dedacddc3",
+      "outcome": "approve"
     }
   ],
-  "items": []
+  "items": [
+    {
+      "id": "pr51-1",
+      "sources": [
+        "sourcery-4956984634"
+      ],
+      "severity": "P2",
+      "description": "Recovery codes enter access logs",
+      "evidence": "src/auth_guide/accounts/verification.py:65",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Provider code does not log recovery codes; the configured Uvicorn access filter structurally masks query values including nonce."
+    },
+    {
+      "id": "pr51-2",
+      "sources": [
+        "sourcery-4956984645"
+      ],
+      "severity": "P2",
+      "description": "Recovery codes are consumed twice",
+      "evidence": "src/auth_guide/accounts/__init__.py:249",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Recovery confirmation uses the single-provider database transaction boundary; concurrent transactions are serialised and multiple providers sharing the database are unsupported."
+    },
+    {
+      "id": "pr51-3",
+      "sources": [
+        "sourcery-4956984652"
+      ],
+      "severity": "P3",
+      "description": "Recovery response times reveal accounts",
+      "evidence": "src/auth_guide/management_api.py:366",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "Hand SMTP delivery off without waiting for it in the public recovery response; relay acceptance is not final delivery.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    },
+    {
+      "id": "pr51-4",
+      "sources": [
+        "sourcery-4956984658"
+      ],
+      "severity": "P3",
+      "description": "Direct resets leave sessions active",
+      "evidence": "src/auth_guide/accounts/__init__.py:273",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Every supported administrator password reset must revoke the affected account sessions.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    },
+    {
+      "id": "pr51-5",
+      "sources": [
+        "sourcery-4956984669"
+      ],
+      "severity": "P4",
+      "description": "Expired codes waste hashing work",
+      "evidence": "src/auth_guide/accounts/__init__.py:243",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Reject expired recovery codes before expensive hashing while retaining the authoritative transactional expiry check.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    },
+    {
+      "id": "pr51-6",
+      "sources": [
+        "sourcery-4956984674"
+      ],
+      "severity": "P3",
+      "description": "Committed changes miss notifications",
+      "evidence": "src/auth_guide/management_api.py:266",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "discussion": "User revised session policy: preserve the current session on an authenticated password change and revoke all other affected sessions; password recovery has no current session and revokes all. The current password remains required for self-service changes.",
+      "rationale": "Keep email notifications for security changes and add notifications scoped solely to a current session for the UI; do not persist an account-level notification for future sessions. Preserve the current session on an authenticated password change and revoke other sessions; recovery revokes all sessions. Self-service still requires the current password. All security-change email notifications must be handed off without waiting; API responses do not report SMTP outcomes.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    },
+    {
+      "id": "pr51-7",
+      "sources": [
+        "sourcery-4956984683"
+      ],
+      "severity": "P4",
+      "description": "Admin reset docs omit notification outcome",
+      "evidence": "src/auth_guide/management_api.py:631",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "Remove email-notification delivery outcomes from password-change API responses and documentation; email is handed off without waiting.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    },
+    {
+      "id": "pr51-8",
+      "sources": [
+        "sourcery-4956984688"
+      ],
+      "severity": "P3",
+      "description": "Recovery delivery can be skipped unnoticed",
+      "evidence": "tests/test_password_login.py:465",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Test that an eligible recovery request hands off email while unknown accounts do not, preserving neutral responses.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    },
+    {
+      "id": "pr51-9",
+      "sources": [
+        "sourcery-4956984697"
+      ],
+      "severity": "P3",
+      "description": "Notification failure can hide unchanged password",
+      "evidence": "tests/test_password_login.py:536",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Exercise a real password update and assert it remains changed when asynchronous notification delivery fails.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    },
+    {
+      "id": "independent-review-2-1",
+      "sources": [
+        "independent-review-2"
+      ],
+      "severity": "P2",
+      "description": "Recovery issuance can invalidate a newer verification or recovery request",
+      "evidence": "src/auth_guide/management_api.py:367; src/auth_guide/accounts/verification.py:46",
+      "analysis": "Recovery issuance is scheduled in a background task, so an earlier request may replace a code created by a later request.",
+      "recommendation": "Coordinate code issuance in request order across both purposes while leaving SMTP delivery asynchronous; cover controlled interleaving.",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "Keep one valid code per account across verification and recovery; each new request replaces the previous code, the new code expires after 60 minutes, and code issuance must preserve request ordering while SMTP is handed off.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    },
+    {
+      "id": "independent-review-3-1",
+      "sources": [
+        "independent-review-3"
+      ],
+      "severity": "P3",
+      "description": "Session notifications remain in storage after the session is revoked",
+      "evidence": "src/auth_guide/accounts/sessions.py:177",
+      "analysis": "Notifications cannot be read through a revoked session, but their database rows remain until periodic session cleanup.",
+      "recommendation": "Delete pending notifications transactionally on individual and account-wide session revocation, and test both paths.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Delete session-scoped notifications when the session is revoked.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "in-progress",
+        "resulting_spec": "secure-password-changes"
+      }
+    }
+  ]
 }

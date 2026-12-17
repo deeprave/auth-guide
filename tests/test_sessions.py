@@ -489,3 +489,66 @@ async def test_revoke_all_sessions_preserves_independent_tokens():
     assert await resolve_account_token(second.account_token) is None
     assert await service.refresh(second.refresh_token) is None
     assert await resolve_account_token(independent.raw_value) is not None
+
+
+@pytest.mark.anyio
+async def test_revoke_all_preserves_only_session_for_presented_account_token():
+    from auth_guide.accounts.models import AccountTokenRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    account = await AccountRecord.create(email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    other = await AccountRecord.create(email="other@example.com", grants=[], password_hash=PASSWORD_HASH)
+    service = SessionService()
+    current, stale, foreign = await service.create(account), await service.create(account), await service.create(other)
+    token = await resolve_account_token(current.account_token)
+    assert token is not None
+    await service.revoke_all(account, preserve_token_id=token.id)
+    assert await service.resolve_access(current.access_token) is not None
+    assert await service.resolve_access(stale.access_token) is None
+    assert await service.resolve_access(foreign.access_token) is not None
+    assert await AccountTokenRecord.filter(id=token.id).exists()
+
+
+@pytest.mark.anyio
+async def test_preserved_session_notifications_are_handed_off_once():
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    account = await AccountRecord.create(email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    service = SessionService()
+    current = await service.create(account)
+    token = await resolve_account_token(current.account_token)
+    assert token is not None
+    await service.revoke_all(account, preserve_token_id=token.id, notify_preserved=True)
+    session = await service.resolve_access(current.access_token)
+    assert session is not None
+    assert await service.take_notifications(session) == [{"type": "password_changed"}]
+    assert await service.take_notifications(session) == []
+    await service.revoke(session)
+    new_session = await service.create(account)
+    new_record = await service.resolve_access(new_session.access_token)
+    assert new_record is not None
+    assert await service.take_notifications(new_record) == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["logout", "account", "replay"])
+async def test_revocation_deletes_session_notifications(method):
+    from auth_guide.accounts.models import SessionNotificationRecord
+    from auth_guide.accounts.sessions import SessionService
+
+    account = await AccountRecord.create(email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    service = SessionService()
+    issued = await service.create(account)
+    session = await service.resolve_access(issued.access_token)
+    assert session is not None
+    await SessionNotificationRecord.create(session=session, kind="password_changed")
+    if method == "logout":
+        await service.revoke(session)
+    elif method == "account":
+        await service.revoke_all(account)
+    else:
+        assert await service.refresh(issued.refresh_token) is not None
+        assert await service.refresh(issued.refresh_token) is None
+    assert await SessionNotificationRecord.filter(session_id=session.id).count() == 0

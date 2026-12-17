@@ -237,6 +237,19 @@ class SessionRecord(Model):
         table = "sessions"
 
 
+class SessionNotificationRecord(Model):
+    """A notification belonging only to one session."""
+
+    session_id: UUID
+    id = fields.UUIDField(primary_key=True)
+    session = fields.ForeignKeyField("accounts.SessionRecord", related_name="notifications", on_delete=fields.CASCADE)
+    kind = fields.CharField(max_length=64)
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:  # ty: ignore
+        table = "session_notifications"
+
+
 class UsedRefreshRecord(Model):
     """A used verifier retained to detect session refresh replay."""
 

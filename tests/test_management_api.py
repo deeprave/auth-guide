@@ -71,7 +71,7 @@ class BootstrapStore:
             raise AccountStoreError("database already exists")
         self.initialised = True
 
-    async def reset_password(self, account: AccountRecord, _: str, *, sessions=None) -> None:
+    async def reset_password(self, account: AccountRecord, _: str, *, sessions=None, preserve_token_id=None) -> None:
         """Persist the observable bootstrap password-change state."""
         if self.failure_stage == "password":
             raise RuntimeError("password persistence failed")
@@ -83,7 +83,9 @@ class BootstrapStore:
         account.must_change_password = False
         await account.save(update_fields=["must_change_password"])
 
-    async def change_password(self, account: AccountRecord, current_password: str, password: str, sessions) -> bool:
+    async def change_password(
+        self, account: AccountRecord, current_password: str, password: str, sessions, *, preserve_token_id=None
+    ) -> bool:
         await self.set_password(account, password)
         return True
 

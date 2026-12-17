@@ -68,7 +68,7 @@ async def test_issuance_sends_link_and_stores_only_its_verifier():
     assert delivery.recipients == [account.email]
     assert record.verifier == sha256(nonce.encode()).hexdigest()
     assert record.verifier != nonce
-    assert before + timedelta(hours=24) <= record.expires_at <= datetime.now(timezone.utc) + timedelta(hours=24)
+    assert before + timedelta(minutes=60) <= record.expires_at <= datetime.now(timezone.utc) + timedelta(minutes=60)
 
 
 @pytest.mark.anyio
@@ -311,3 +311,55 @@ async def test_recovery_and_verification_replace_each_other_by_purpose():
     from auth_guide.accounts.models import EmailVerificationRecord
 
     assert (await EmailVerificationRecord.get(account_id=account.id)).purpose == "email_verification"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("new_purpose", ["email_verification", "password_recovery"])
+async def test_earlier_request_cannot_replace_newer_cross_purpose_code(new_purpose):
+    from hashlib import sha256
+
+    from auth_guide.accounts.models import EmailVerificationRecord
+    from auth_guide.accounts.verification import EmailVerificationService
+
+    class Delivery:
+        sender = "provider@example.com"
+        messages = []
+
+        async def send(self, message, recipients):
+            self.messages.append(message)
+
+    account = await AccountRecord.create(email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    delivery = Delivery()
+    service = EmailVerificationService(delivery, "https://example.com/verify", "https://example.com/recover")
+    older = service.reserve_request()
+    newer = service.reserve_request()
+    old_purpose = "password_recovery" if new_purpose == "email_verification" else "email_verification"
+    await service.issue(account, purpose=new_purpose, request_order=newer)
+    record = await EmailVerificationRecord.get(account_id=account.id)
+    original_verifier = record.verifier
+    await service.issue(account, purpose=old_purpose, request_order=older)
+    record = await EmailVerificationRecord.get(account_id=account.id)
+    assert record.purpose == new_purpose
+    assert record.verifier == original_verifier
+    assert len(delivery.messages) == 1
+    assert record.verifier != sha256(b"irrelevant").hexdigest()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("purpose", ["email_verification", "password_recovery"])
+async def test_new_codes_expire_after_one_hour(purpose):
+    from auth_guide.accounts.models import EmailVerificationRecord
+    from auth_guide.accounts.verification import EmailVerificationService
+
+    class Delivery:
+        sender = "provider@example.com"
+
+        async def send(self, message, recipients):
+            pass
+
+    account = await AccountRecord.create(email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    service = EmailVerificationService(Delivery(), "https://example.com/verify", "https://example.com/recover")
+    before = datetime.now(timezone.utc)
+    await service.issue(account, purpose=purpose)
+    record = await EmailVerificationRecord.get(account_id=account.id)
+    assert before + timedelta(minutes=60) <= record.expires_at <= datetime.now(timezone.utc) + timedelta(minutes=60)

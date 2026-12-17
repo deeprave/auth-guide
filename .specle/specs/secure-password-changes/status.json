@@ -5,8 +5,8 @@
   "created_at": 1797391231,
   "activated_at": 1797471048,
   "progress": {
-    "tasks_completed": 13,
-    "tasks_total": 13
+    "tasks_completed": 21,
+    "tasks_total": 21
   },
   "verification": {
     "status": "pass"
@@ -23,5 +23,6 @@
   },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797479212
+  "updated_at": 1797484989,
+  "revision_note": "Delete pending session notifications when sessions are revoked."
 }
