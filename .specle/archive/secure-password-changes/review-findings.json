@@ -113,7 +113,8 @@
       "state": "decided",
       "decision": "decline",
       "route": null,
-      "rationale": "Provider code does not log recovery codes; the configured Uvicorn access filter structurally masks query values including nonce."
+      "rationale": "Provider code does not log recovery codes; the configured Uvicorn access filter structurally masks query values including nonce.",
+      "outcome": "Declined after triage."
     },
     {
       "id": "pr51-2",
@@ -126,7 +127,8 @@
       "state": "decided",
       "decision": "decline",
       "route": null,
-      "rationale": "Recovery confirmation uses the single-provider database transaction boundary; concurrent transactions are serialised and multiple providers sharing the database are unsupported."
+      "rationale": "Recovery confirmation uses the single-provider database transaction boundary; concurrent transactions are serialised and multiple providers sharing the database are unsupported.",
+      "outcome": "Declined after triage."
     },
     {
       "id": "pr51-3",
@@ -142,9 +144,10 @@
       "rationale": "Hand SMTP delivery off without waiting for it in the public recovery response; relay acceptance is not final delivery.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
-      }
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
     },
     {
       "id": "pr51-4",
@@ -160,9 +163,10 @@
       "rationale": "Every supported administrator password reset must revoke the affected account sessions.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
-      }
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
     },
     {
       "id": "pr51-5",
@@ -178,9 +182,10 @@
       "rationale": "Reject expired recovery codes before expensive hashing while retaining the authoritative transactional expiry check.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
-      }
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
     },
     {
       "id": "pr51-6",
@@ -197,9 +202,10 @@
       "rationale": "Keep email notifications for security changes and add notifications scoped solely to a current session for the UI; do not persist an account-level notification for future sessions. Preserve the current session on an authenticated password change and revoke other sessions; recovery revokes all sessions. Self-service still requires the current password. All security-change email notifications must be handed off without waiting; API responses do not report SMTP outcomes.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
-      }
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
     },
     {
       "id": "pr51-7",
@@ -215,9 +221,10 @@
       "rationale": "Remove email-notification delivery outcomes from password-change API responses and documentation; email is handed off without waiting.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
-      }
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
     },
     {
       "id": "pr51-8",
@@ -233,9 +240,10 @@
       "rationale": "Test that an eligible recovery request hands off email while unknown accounts do not, preserving neutral responses.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
-      }
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
     },
     {
       "id": "pr51-9",
@@ -251,9 +259,10 @@
       "rationale": "Exercise a real password update and assert it remains changed when asynchronous notification delivery fails.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
-      }
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
     },
     {
       "id": "independent-review-2-1",
@@ -271,9 +280,10 @@
       "rationale": "Keep one valid code per account across verification and recovery; each new request replaces the previous code, the new code expires after 60 minutes, and code issuance must preserve request ordering while SMTP is handed off.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
-      }
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
     },
     {
       "id": "independent-review-3-1",
@@ -291,8 +301,51 @@
       "rationale": "Delete session-scoped notifications when the session is revoked.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "secure-password-changes"
+      },
+      "outcome": "Implemented, verified, independently reviewed and delivered in PR #51."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797485462,
+      "source_ids": [
+        "sourcery-4956984634",
+        "sourcery-4956984645",
+        "sourcery-4956984652",
+        "sourcery-4956984658",
+        "sourcery-4956984669",
+        "sourcery-4956984674",
+        "sourcery-4956984683",
+        "sourcery-4956984688",
+        "sourcery-4956984697",
+        "independent-review-2",
+        "independent-review-3"
+      ],
+      "item_ids": [
+        "pr51-1",
+        "pr51-2",
+        "pr51-3",
+        "pr51-4",
+        "pr51-5",
+        "pr51-6",
+        "pr51-7",
+        "pr51-8",
+        "pr51-9",
+        "independent-review-2-1",
+        "independent-review-3-1"
+      ],
+      "counts": {
+        "total": 11,
+        "accepted": 5,
+        "varied": 4,
+        "no_action": 2,
+        "dispatched": 9,
+        "completed": 9,
+        "pending": 0,
+        "failed": 0
       }
     }
   ]

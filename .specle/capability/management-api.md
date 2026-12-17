@@ -89,8 +89,20 @@ The HTTPS management API SHALL accept account email and password at `POST /v1/se
 
 ### Scenario: Verification email is needed
 - **WHEN** a correctly authenticated account remains active, has an unverified email and supplies no code
-- **THEN** no session is created and the API reports the replacement email sent only after SMTP acceptance
+- **THEN** no session is created and the API reports that verification was requested without claiming email delivery
 
 ### Scenario: A verification code is rejected
 - **WHEN** a submitted code is invalid, expired, already used or belongs to another account or address
 - **THEN** login is denied even if the email is already verified
+
+## Requirement: Password recovery and change
+
+The management API SHALL require the current password for self-service changes, retain authorised administrator resets without the current password, and expose a public recovery request and completion operation. A recovery-link HTTPS GET SHALL transfer the code in a short-lived browser-readable secure cookie and redirect to the configured HTTPS reset location on the same hostname without consuming the code or changing the password. Recovery requests SHALL return a neutral outcome independent of account eligibility or SMTP delivery. Password-change responses SHALL omit SMTP outcomes, and validation errors SHALL protect secrets.
+
+### Scenario: Recovery is requested
+- **WHEN** any caller requests recovery for an email address
+- **THEN** the response is the same regardless of eligibility or SMTP delivery, and does not claim that an email was sent
+
+### Scenario: Administrator resets own password
+- **WHEN** an authorised administrator targets their own account through an administrator reset route
+- **THEN** the reset does not require the current password
