@@ -1,18 +1,23 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "defined",
+  "status": "approved",
   "created_at": 1797391231,
-  "activated_at": null,
-  "progress": {},
+  "activated_at": 1797486693,
+  "progress": {
+    "tasks_completed": 9,
+    "tasks_total": 9
+  },
   "verification": {
-    "status": "not-run"
+    "status": "pass"
   },
   "review": {
-    "status": "not-run"
+    "status": "pass",
+    "findings": 0
   },
   "delivery": null,
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797467160
+  "updated_at": 1797489339,
+  "revision_note": "Record signup validation, configuration and verification decisions."
 }

@@ -73,3 +73,5 @@ _.password_login
 _.hand_off_recovery_code
 _.request_password_recovery
 _.complete_password_recovery
+
+_.public_signup
