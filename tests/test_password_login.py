@@ -14,6 +14,7 @@ from auth_guide.management_api import create_management_application
 TEST_CREDENTIAL = "correct password"
 STORE_CREDENTIAL = "a sufficiently long password"
 WRONG_CREDENTIAL = "wrong"
+SHORT_CREDENTIAL = "short"
 
 PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$PjSoTrIgSEYn0GfJ1m5dwCJmQtOaMjFFTIwHP6GJwrs"
 
@@ -374,3 +375,221 @@ async def test_account_deleted_during_login_returns_generic_failure(database, mo
     assert response.status_code == 401
     assert response.json() == {"detail": "Login is invalid"}
     assert await SessionRecord.all().count() == 0
+
+
+@pytest.mark.anyio
+async def test_self_service_change_requires_current_password_and_hides_invalid_input(database):
+    from auth_guide.accounts.models import AccountTokenRecord
+    from auth_guide.accounts.tokens import generate_account_token
+
+    class ChangeStore:
+        async def change_password(self, account, current_password, password, sessions):
+            return current_password == TEST_CREDENTIAL
+
+    account = await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
+    token = await generate_account_token()
+    await AccountTokenRecord.create(account=account, label="personal", verifier=token.verifier, scopes=[])
+    app = create_management_application(account_store=cast(AccountStore, ChangeStore()))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        headers = {"Authorization": f"Bearer {token.raw_value}"}
+        missing = await client.post("/v1/accounts/me/password", headers=headers, json={"password": STORE_CREDENTIAL})
+        wrong = await client.post(
+            "/v1/accounts/me/password",
+            headers=headers,
+            json={"password": STORE_CREDENTIAL, "current_password": WRONG_CREDENTIAL},
+        )
+        bad = await client.post(
+            "/v1/accounts/me/password",
+            headers=headers,
+            json={"password": SHORT_CREDENTIAL, "current_password": TEST_CREDENTIAL},
+        )
+        ok = await client.post(
+            "/v1/accounts/me/password",
+            headers=headers,
+            json={"password": STORE_CREDENTIAL, "current_password": TEST_CREDENTIAL},
+        )
+    assert missing.status_code == 422
+    assert wrong.status_code == 401
+    assert bad.status_code == 422 and "short" not in bad.text and TEST_CREDENTIAL not in bad.text
+    assert ok.status_code == 200
+
+
+@pytest.mark.anyio
+async def test_admin_reset_allows_own_account_without_current_password(database):
+    from auth_guide.accounts import Grant
+    from auth_guide.accounts.models import AccountTokenRecord
+    from auth_guide.accounts.tokens import generate_account_token
+
+    class ResetStore:
+        async def reset_password(self, account, password, *, sessions):
+            account.must_change_password = True
+            await account.save(update_fields=["must_change_password"])
+
+    account = await AccountRecord.create(
+        email="admin@example.com", password_hash=PASSWORD_HASH, grants=[Grant.ACCOUNTS_MANAGE]
+    )
+    token = await generate_account_token()
+    await AccountTokenRecord.create(
+        account=account, label="admin", verifier=token.verifier, scopes=[Grant.ACCOUNTS_MANAGE]
+    )
+    app = create_management_application(account_store=cast(AccountStore, ResetStore()))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        result = await client.post(
+            f"/v1/accounts/{account.id}/password",
+            headers={"Authorization": f"Bearer {token.raw_value}"},
+            json={"password": STORE_CREDENTIAL},
+        )
+    assert result.status_code == 200
+    assert result.json()["must_change_password"] is True
+
+
+@pytest.mark.anyio
+async def test_recovery_requests_hide_account_existence_and_delivery_failure(database):
+    from auth_guide.accounts.verification import EmailVerificationService
+    from auth_guide.email_delivery import EmailDeliveryError
+
+    class Delivery:
+        sender = "provider@example.com"
+
+        async def send(self, message, recipients):
+            raise EmailDeliveryError("private details")
+
+    await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
+    service = EmailVerificationService(Delivery(), "https://example.com/verify", "https://example.com/recover")
+    app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        known = await client.post("/v1/password-recovery", json={"email": "member@example.com"})
+        missing = await client.post("/v1/password-recovery", json={"email": "missing@example.com"})
+        invalid = await client.post("/v1/password-recovery", json={"email": "invalid"})
+    assert known.status_code == missing.status_code == invalid.status_code == 202
+    assert known.json() == missing.json() == invalid.json() == {"status": "accepted"}
+    assert "private details" not in known.text
+
+
+@pytest.mark.anyio
+async def test_recovery_link_get_transfers_code_without_consuming(database):
+    from hashlib import sha256
+
+    from auth_guide.accounts.models import EmailVerificationRecord
+
+    account = await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
+    await EmailVerificationRecord.create(
+        account=account,
+        email=account.email,
+        verifier=sha256(b"code").hexdigest(),
+        purpose="password_recovery",
+        expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    app = create_management_application(reset_url="https://example.com/reset")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="https://example.com", follow_redirects=False
+    ) as client:
+        response = await client.get("/v1/password-recovery/confirm", params={"nonce": "code"})
+    assert response.status_code == 303
+    assert response.headers["location"] == "https://example.com/reset"
+    assert "recovery_code=code" in response.headers["set-cookie"]
+    assert "Secure" in response.headers["set-cookie"]
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert await EmailVerificationRecord.filter(account_id=account.id).exists()
+    assert not (await AccountRecord.get(id=account.id)).email_verified
+
+
+@pytest.mark.anyio
+async def test_recovery_completion_accepts_code_without_session_and_hides_secrets(database):
+    class RecoveryStore:
+        async def recover_password(self, code, password, sessions):
+            return await AccountRecord.get(email="member@example.com") if code == "valid" else None
+
+    await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
+    app = create_management_application(account_store=cast(AccountStore, RecoveryStore()))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        bad = await client.post("/v1/password-recovery/complete", json={"code": "bad", "password": STORE_CREDENTIAL})
+        invalid = await client.post(
+            "/v1/password-recovery/complete", json={"code": "private-code", "password": SHORT_CREDENTIAL}
+        )
+        ok = await client.post("/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL})
+    assert bad.status_code == 401
+    assert invalid.status_code == 422 and "private-code" not in invalid.text and "short" not in invalid.text
+    assert ok.status_code == 200
+    assert "access_token" not in ok.json()
+    assert await SessionRecord.all().count() == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fail", [False, True])
+async def test_recovery_reports_notification_outcome_without_undoing_password(database, fail):
+    from auth_guide.accounts.verification import EmailVerificationService
+    from auth_guide.email_delivery import EmailDeliveryError
+
+    class Delivery:
+        sender = "provider@example.com"
+
+        async def send(self, message, recipients):
+            if fail:
+                raise EmailDeliveryError("private failure")
+            assert recipients == ["member@example.com"]
+            assert STORE_CREDENTIAL not in message.as_string()
+
+    class RecoveryStore:
+        async def recover_password(self, code, password, sessions):
+            return await AccountRecord.get(email="member@example.com")
+
+    await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
+    service = EmailVerificationService(Delivery(), "https://example.com/verify")
+    app = create_management_application(account_store=cast(AccountStore, RecoveryStore()), verification_service=service)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        response = await client.post(
+            "/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}
+        )
+    assert response.status_code == 200
+    assert response.json()["notification"] == ("failed" if fail else "sent")
+    assert "private failure" not in response.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["self", "admin"])
+@pytest.mark.parametrize("fail", [False, True])
+async def test_password_change_routes_report_notification(kind, fail, database):
+    from auth_guide.accounts import Grant
+    from auth_guide.accounts.models import AccountTokenRecord
+    from auth_guide.accounts.tokens import generate_account_token
+    from auth_guide.accounts.verification import EmailVerificationService
+    from auth_guide.email_delivery import EmailDeliveryError
+
+    class Delivery:
+        sender = "provider@example.com"
+
+        async def send(self, message, recipients):
+            if fail:
+                raise EmailDeliveryError("private failure")
+            assert recipients == ["admin@example.com"]
+            assert STORE_CREDENTIAL not in message.as_string()
+
+    class ChangeStore:
+        async def change_password(self, account, current_password, password, sessions):
+            return True
+
+        async def reset_password(self, account, password, *, sessions):
+            account.must_change_password = True
+            await account.save(update_fields=["must_change_password"])
+
+    account = await AccountRecord.create(
+        email="admin@example.com", password_hash=PASSWORD_HASH, grants=[Grant.ACCOUNTS_MANAGE]
+    )
+    token = await generate_account_token()
+    await AccountTokenRecord.create(
+        account=account, label="admin", verifier=token.verifier, scopes=[Grant.ACCOUNTS_MANAGE]
+    )
+    app = create_management_application(
+        account_store=cast(AccountStore, ChangeStore()), verification_service=EmailVerificationService(Delivery(), None)
+    )
+    url = "/v1/accounts/me/password" if kind == "self" else f"/v1/accounts/{account.id}/password"
+    payload = {"password": STORE_CREDENTIAL}
+    if kind == "self":
+        payload["current_password"] = TEST_CREDENTIAL
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        response = await client.post(url, headers={"Authorization": f"Bearer {token.raw_value}"}, json=payload)
+    assert response.status_code == 200
+    assert response.json()["notification"] == ("failed" if fail else "sent")
+    assert "private failure" not in response.text

@@ -1,0 +1,15 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797472161,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:b68e84f7c07362e791e48cbaea69299fddd34250033ecc5877be971bef72b2ed",
+      "outcome": "approve"
+    }
+  ],
+  "items": []
+}

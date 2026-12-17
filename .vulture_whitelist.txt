@@ -70,3 +70,6 @@ _.delete_secret
 _.confirm_email
 _.email_verification
 _.password_login
+_.hand_off_recovery_code
+_.request_password_recovery
+_.complete_password_recovery

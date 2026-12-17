@@ -469,3 +469,23 @@ async def test_account_api_exposes_verification_but_does_not_accept_it():
         assert rejected.status_code == 422
         updated = await client.patch("/v1/accounts/me", headers=headers, json={"email": "new@example.com"})
         assert updated.status_code == 200 and updated.json()["email_verified"] is False
+
+
+@pytest.mark.anyio
+async def test_revoke_all_sessions_preserves_independent_tokens():
+    from auth_guide.accounts.models import AccountTokenRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import generate_account_token, resolve_account_token
+
+    account = await AccountRecord.create(email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    service = SessionService()
+    first = await service.create(account)
+    second = await service.create(account)
+    independent = await generate_account_token()
+    await AccountTokenRecord.create(account=account, label="personal", verifier=independent.verifier, scopes=[])
+    await service.revoke_all(account)
+    assert await service.resolve_access(first.access_token) is None
+    assert await service.refresh(first.refresh_token) is None
+    assert await resolve_account_token(second.account_token) is None
+    assert await service.refresh(second.refresh_token) is None
+    assert await resolve_account_token(independent.raw_value) is not None

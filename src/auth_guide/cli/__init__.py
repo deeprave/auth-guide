@@ -741,13 +741,14 @@ def update_own_account(context: click.Context, email: str | None, full_name: str
 def replace_own_password(context: click.Context) -> None:
     """Replace the authenticated account's password through a hidden prompt."""
     token = _operator_token(context)
+    current_password = click.prompt("Current password", hide_input=True)
     password = _prompt_password("New password")
     result = _request(
         context.obj["address"],
         token,
         "POST",
         "/v1/accounts/me/password",
-        {"password": password},
+        {"current_password": current_password, "password": password},
     )
     click.echo(json.dumps(result, indent=2, default=str))
 

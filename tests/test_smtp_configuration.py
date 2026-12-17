@@ -41,3 +41,17 @@ def test_invalid_smtp_configuration_fails(tmp_path, extra):
     config.write_text('[smtp]\nhost = "smtp.example.com"\nsender = "sender@example.com"\n' + extra + "\n")
     with pytest.raises(ValueError):
         resolve_configuration(config)
+
+
+def test_recovery_urls_require_same_host_and_https(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(
+        'recovery_public_url = "https://provider.example/v1/password-recovery/confirm"\nreset_url = "https://provider.example:3000/reset"\n'
+    )
+    resolved = resolve_configuration(config)
+    assert resolved.reset_url == "https://provider.example:3000/reset"
+    config.write_text(
+        'recovery_public_url = "https://provider.example/v1/password-recovery/confirm"\nreset_url = "http://provider.example/reset"\n'
+    )
+    with pytest.raises(ValueError):
+        resolve_configuration(config)

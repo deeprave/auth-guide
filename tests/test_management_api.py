@@ -25,6 +25,10 @@ from auth_guide.management_api import create_management_application, create_mana
 from auth_guide.secrets import PlatformSecretProvider
 from auth_guide.tls import LocalCertificateAuthority
 
+INITIAL_TEST_CREDENTIAL = "initial password"
+NEW_TEST_CREDENTIAL = "new password"
+REPLACEMENT_TEST_CREDENTIAL = "replacement password"
+
 TEST_PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$PjSoTrIgSEYn0GfJ1m5dwCJmQtOaMjFFTIwHP6GJwrs"
 
 
@@ -67,7 +71,7 @@ class BootstrapStore:
             raise AccountStoreError("database already exists")
         self.initialised = True
 
-    async def reset_password(self, account: AccountRecord, _: str) -> None:
+    async def reset_password(self, account: AccountRecord, _: str, *, sessions=None) -> None:
         """Persist the observable bootstrap password-change state."""
         if self.failure_stage == "password":
             raise RuntimeError("password persistence failed")
@@ -78,6 +82,10 @@ class BootstrapStore:
         """Persist the observable normal password-replacement state."""
         account.must_change_password = False
         await account.save(update_fields=["must_change_password"])
+
+    async def change_password(self, account: AccountRecord, current_password: str, password: str, sessions) -> bool:
+        await self.set_password(account, password)
+        return True
 
     async def create_account(self, account: AccountRecord, _: str) -> None:
         """Persist a provisioned account only after its initial password succeeds."""
@@ -188,7 +196,9 @@ async def test_management_server_serves_only_trusted_https(tmp_path) -> None:
                         f"{base_url}/v1/accounts/me", headers=headers, json={"full_name": "Admin User"}
                     )
                     own_password = await client.post(
-                        f"{base_url}/v1/accounts/me/password", headers=headers, json={"password": "new password"}
+                        f"{base_url}/v1/accounts/me/password",
+                        headers=headers,
+                        json={"current_password": INITIAL_TEST_CREDENTIAL, "password": NEW_TEST_CREDENTIAL},
                     )
                     created = await client.post(
                         f"{base_url}/v1/accounts",
@@ -517,7 +527,7 @@ async def test_account_can_update_its_profile_and_close_itself(management_databa
         password = await client.post(
             "/v1/accounts/me/password",
             headers={"Authorization": f"Bearer {bearer}"},
-            json={"password": "replacement password"},
+            json={"current_password": INITIAL_TEST_CREDENTIAL, "password": REPLACEMENT_TEST_CREDENTIAL},
         )
         closed = await client.post("/v1/accounts/me/close", headers={"Authorization": f"Bearer {bearer}"})
         rejected = await client.post("/v1/authenticate", headers={"Authorization": f"Bearer {bearer}"})

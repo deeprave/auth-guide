@@ -6,6 +6,7 @@ import asyncio
 import base64
 import hashlib
 import secrets
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,8 +15,9 @@ from tortoise import Tortoise
 from tortoise.connection import get_connection
 from tortoise.migrations.api import migrate
 from tortoise.migrations.executor import MigrationExecutor
+from tortoise.transactions import in_transaction
 
-from auth_guide.accounts.models import AccountRecord, AccountTokenRecord, Grant
+from auth_guide.accounts.models import AccountRecord, AccountTokenRecord, EmailVerificationRecord, Grant
 from auth_guide.accounts.passwords import PasswordOperations
 from auth_guide.accounts.tokens import (
     NewAccountToken,
@@ -208,6 +210,58 @@ class AccountStore:
         account.must_change_password = False
         await account.save(update_fields=["password_hash", "must_change_password"])
 
+    async def change_password(
+        self, account: AccountRecord, current_password: str, password: str, sessions: Any
+    ) -> bool:
+        """Verify and atomically replace a password and revoke account sessions."""
+        await self._require_migrated()
+        if len(password) < 12:
+            raise ValueError("Password is too short")
+        if not await self.verify_password(account, current_password):
+            return False
+        new_hash = await self._passwords.hash(password)
+        async with in_transaction() as connection:
+            current = await AccountRecord.including_inactive().using_db(connection).filter(id=account.id).first()
+            if current is None or not current.is_active or current.password_hash != account.password_hash:
+                return False
+            current.password_hash = new_hash
+            current.must_change_password = False
+            await current.save(using_db=connection, update_fields=["password_hash", "must_change_password"])
+            await sessions.revoke_all(current, connection=connection)
+        account.password_hash = current.password_hash
+        account.must_change_password = current.must_change_password
+        return True
+
+    async def recover_password(self, code: str, password: str, sessions: Any) -> AccountRecord | None:
+        """Consume a recovery code and update credentials and sessions atomically."""
+        await self._require_migrated()
+        if len(password) < 12:
+            raise ValueError("Password is too short")
+        verifier = hashlib.sha256(code.encode("utf-8")).hexdigest()
+        if not await EmailVerificationRecord.filter(verifier=verifier, purpose="password_recovery").exists():
+            return None
+        new_hash = await self._passwords.hash(password)
+        async with in_transaction() as connection:
+            record = (
+                await EmailVerificationRecord.filter(verifier=verifier, purpose="password_recovery")
+                .using_db(connection)
+                .first()
+            )
+            if record is None or record.expires_at <= datetime.now(timezone.utc):
+                return None
+            account = await AccountRecord.including_inactive().using_db(connection).filter(id=record.account_id).first()
+            if account is None or not account.is_active or account.email != record.email:
+                return None
+            account.password_hash = new_hash
+            account.must_change_password = False
+            account.email_verified = True
+            await account.save(
+                using_db=connection, update_fields=["password_hash", "must_change_password", "email_verified"]
+            )
+            await sessions.revoke_all(account, connection=connection)
+            await record.delete(using_db=connection)
+        return account
+
     async def create_account(self, account: AccountRecord, password: str) -> None:
         """Persist a newly provisioned account and its initial password together."""
         await self._require_migrated()
@@ -215,12 +269,19 @@ class AccountStore:
         account.must_change_password = True
         await account.save()
 
-    async def reset_password(self, account: AccountRecord, password: str) -> None:
-        """Replace a managed account password and require its next change."""
+    async def reset_password(self, account: AccountRecord, password: str, *, sessions: Any = None) -> None:
+        """Replace a managed password and revoke sessions when supplied."""
         await self._require_migrated()
-        account.password_hash = await self._passwords.hash(password)
+        new_hash = await self._passwords.hash(password)
+        async with in_transaction() as connection:
+            current = await AccountRecord.including_inactive().using_db(connection).get(id=account.id)
+            current.password_hash = new_hash
+            current.must_change_password = True
+            await current.save(using_db=connection, update_fields=["password_hash", "must_change_password"])
+            if sessions is not None:
+                await sessions.revoke_all(current, connection=connection)
+        account.password_hash = current.password_hash
         account.must_change_password = True
-        await account.save(update_fields=["password_hash", "must_change_password"])
 
     async def verify_password(self, account: AccountRecord | None, password: str) -> bool:
         """Verify an active account password against its fixed Argon2id policy."""

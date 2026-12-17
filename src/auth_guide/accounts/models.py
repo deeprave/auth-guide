@@ -209,6 +209,7 @@ class EmailVerificationRecord(Model):
     )
     email = fields.CharField(max_length=254)
     verifier = fields.CharField(max_length=64, unique=True)
+    purpose = fields.CharField(max_length=32, default="email_verification", db_default="email_verification")
     expires_at = fields.DatetimeField()
 
     class Meta:  # ty: ignore

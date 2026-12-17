@@ -1,7 +1,9 @@
 """HTTPS-only management API application factory."""
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from email.message import EmailMessage
 from typing import Annotated, Self
 from urllib.parse import quote
 from uuid import UUID
@@ -46,6 +48,12 @@ class AccountResponse(BaseModel):
     must_change_password: bool
 
 
+class PasswordChangeResponse(AccountResponse):
+    """Account state and notification outcome after a password change."""
+
+    notification: str
+
+
 class TokenResponse(BaseModel):
     """Non-secret metadata for a single account token."""
 
@@ -62,6 +70,19 @@ class RequestModel(BaseModel):
     """Reject fields outside the provider's public management contract."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class PasswordRecoveryRequest(RequestModel):
+    """Request a password-recovery message."""
+
+    email: str
+
+
+class PasswordRecoveryCompletion(RequestModel):
+    """A one-time recovery code and replacement password."""
+
+    code: str
+    password: str = Field(min_length=12)
 
 
 class PasswordLoginRequest(RequestModel):
@@ -134,6 +155,13 @@ class AccountManagementUpdate(RequestModel):
         return self
 
 
+class SelfPasswordUpdate(RequestModel):
+    """Password replacement with current-password authentication."""
+
+    current_password: str
+    password: str = Field(min_length=12)
+
+
 class PasswordUpdate(RequestModel):
     """A password replacement submitted through the HTTPS control plane."""
 
@@ -190,6 +218,7 @@ def create_management_application(
     session_service: SessionService | None = None,
     verification_service: EmailVerificationService | None = None,
     login_url: str | None = None,
+    reset_url: str | None = None,
 ) -> FastAPI:
     """Create the provider's versioned management API application."""
     application = FastAPI(
@@ -201,6 +230,10 @@ def create_management_application(
 
     @application.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> Response:
+        if request.url.path == "/v1/password-recovery/complete":
+            return JSONResponse(status_code=422, content={"detail": "Invalid recovery request"})
+        if request.url.path.startswith("/v1/accounts/") and request.url.path.endswith("/password"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid password request"})
         if request.url.path == "/v1/sessions/login":
             return JSONResponse(status_code=422, content={"detail": "Invalid login request"})
         if request.url.path == "/v1/sessions/refresh":
@@ -211,6 +244,27 @@ def create_management_application(
         return await request_validation_exception_handler(request, exc)
 
     sessions = session_service or SessionService()
+
+    async def notify_password_change(account: AccountRecord) -> str:
+        delivery = verification_service.delivery if verification_service else None
+        if delivery is None:
+            logging.getLogger(__name__).warning("Password change notification could not be delivered")
+            return "failed"
+        message = EmailMessage()
+        message["From"] = delivery.sender
+        message["To"] = account.email
+        message["Subject"] = "Your password was changed"
+        message.set_content("Your account password was changed.\n")
+        try:
+            await delivery.send(message, [account.email])
+        except EmailDeliveryError:
+            logging.getLogger(__name__).warning("Password change notification could not be delivered")
+            return "failed"
+        return "sent"
+
+    async def password_change_response(account: AccountRecord) -> PasswordChangeResponse:
+        notification = await notify_password_change(account)
+        return PasswordChangeResponse(**AccountResponse.model_validate(account).model_dump(), notification=notification)
 
     @application.get("/v1/email-verification/confirm")
     async def confirm_email(request: Request) -> Response:
@@ -223,6 +277,24 @@ def create_management_application(
         response.set_cookie(
             "verification_code",
             quote(nonce, safe=""),
+            max_age=300,
+            secure=True,
+            httponly=False,
+            samesite="lax",
+            path="/",
+        )
+        return response
+
+    @application.get("/v1/password-recovery/confirm")
+    async def hand_off_recovery_code(request: Request) -> Response:
+        if reset_url is None:
+            raise HTTPException(status_code=503, detail="Password recovery is unavailable")
+        response = RedirectResponse(
+            reset_url, status_code=303, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        )
+        response.set_cookie(
+            "recovery_code",
+            quote(request.query_params.get("nonce", ""), safe=""),
             max_age=300,
             secure=True,
             httponly=False,
@@ -281,6 +353,29 @@ def create_management_application(
         """Return the minimal Guide-facing decision for one valid bearer."""
         scopes = ["admin"] if principal.account.has_grant(Grant.GUIDE_ADMIN) else []
         return GuideAuthenticationResponse(account_id=principal.account.id, scopes=scopes)
+
+    @application.post("/v1/password-recovery", status_code=202)
+    async def request_password_recovery(request: PasswordRecoveryRequest) -> dict:
+        try:
+            email = await normalise_account_email(request.email)
+        except ValueError:
+            email = None
+        account = await AccountRecord.get_or_none(email_comparison=email["email_comparison"]) if email else None
+        if account is not None and verification_service is not None:
+            try:
+                await verification_service.issue(account, purpose="password_recovery")
+            except (EmailDeliveryError, InactiveVerificationAccountError, DoesNotExist):
+                logging.getLogger(__name__).warning("Password recovery message could not be delivered")
+        return {"status": "accepted"}
+
+    @application.post("/v1/password-recovery/complete")
+    async def complete_password_recovery(
+        request: PasswordRecoveryCompletion, store: Annotated[AccountStore, Depends(require_store)]
+    ) -> dict:
+        account = await store.recover_password(request.code, request.password, sessions)
+        if account is None:
+            raise HTTPException(status_code=401, detail="Recovery is invalid")
+        return {"status": "password_changed", "notification": await notify_password_change(account)}
 
     @application.post("/v1/sessions/login")
     async def password_login(
@@ -413,15 +508,16 @@ def create_management_application(
             ) from error
         return account
 
-    @application.post("/v1/accounts/me/password", response_model=AccountResponse)
+    @application.post("/v1/accounts/me/password", response_model=PasswordChangeResponse)
     async def replace_own_password(
-        update: PasswordUpdate,
+        update: SelfPasswordUpdate,
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
         store: Annotated[AccountStore, Depends(require_store)],
-    ) -> AccountRecord:
+    ) -> PasswordChangeResponse:
         """Replace the caller's password and clear its change requirement."""
-        await store.set_password(principal.account, update.password)
-        return principal.account
+        if not await store.change_password(principal.account, update.current_password, update.password, sessions):
+            raise HTTPException(status_code=401, detail="Password is invalid")
+        return await password_change_response(principal.account)
 
     @application.post("/v1/accounts/me/close", response_model=AccountResponse)
     async def close_own_account(
@@ -532,17 +628,17 @@ def create_management_application(
         """Apply privileged account changes using an email selector."""
         return await update_managed_account(update, email=email)
 
-    @application.post("/v1/accounts/password", response_model=AccountResponse)
+    @application.post("/v1/accounts/password", response_model=PasswordChangeResponse)
     async def reset_account_password_by_email(
         update: PasswordUpdate,
         email: Annotated[str, Query()],
         _: Annotated[AuthenticatedPrincipal, Depends(require_accounts_manage)],
         store: Annotated[AccountStore, Depends(require_store)],
-    ) -> AccountRecord:
+    ) -> PasswordChangeResponse:
         """Reset an account password using an email selector."""
         account = await resolve_account_by_email(email)
-        await store.reset_password(account, update.password)
-        return account
+        await store.reset_password(account, update.password, sessions=sessions)
+        return await password_change_response(account)
 
     @application.delete("/v1/accounts", status_code=status.HTTP_204_NO_CONTENT)
     async def delete_account_by_email(
@@ -600,19 +696,19 @@ def create_management_application(
         """Mutate grants or reactivate another account without editing its profile."""
         return await update_managed_account(update, account_id=account_id)
 
-    @application.post("/v1/accounts/{account_id}/password", response_model=AccountResponse)
+    @application.post("/v1/accounts/{account_id}/password", response_model=PasswordChangeResponse)
     async def reset_account_password(
         account_id: UUID,
         update: PasswordUpdate,
         _: Annotated[AuthenticatedPrincipal, Depends(require_accounts_manage)],
         store: Annotated[AccountStore, Depends(require_store)],
-    ) -> AccountRecord:
+    ) -> PasswordChangeResponse:
         """Reset another account's password and require it to be changed."""
         account = await AccountRecord.including_inactive().get_or_none(id=account_id)
         if account is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account does not exist")
-        await store.reset_password(account, update.password)
-        return account
+        await store.reset_password(account, update.password, sessions=sessions)
+        return await password_change_response(account)
 
     @application.delete("/v1/accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def delete_account(

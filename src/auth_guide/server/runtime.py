@@ -174,11 +174,17 @@ class ProviderServerRuntime:
                             getattr(configuration, "smtp", None), secrets, certificate_operations
                         )
                         verification = EmailVerificationService(
-                            delivery, getattr(configuration, "verification_public_url", None)
+                            delivery,
+                            getattr(configuration, "verification_public_url", None),
+                            getattr(configuration, "recovery_public_url", None),
                         )
                         cleanup_tasks.append(asyncio.create_task(verification.run_cleanup()))
                         application = create_management_application(
-                            store, sessions, verification, getattr(configuration, "login_url", None)
+                            store,
+                            sessions,
+                            verification,
+                            getattr(configuration, "login_url", None),
+                            getattr(configuration, "reset_url", None),
                         )
                         application.state.email_delivery = delivery
                         application.state.email_verification = verification

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
 
+from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.expressions import Q
 from tortoise.transactions import in_transaction
 
@@ -176,6 +177,19 @@ class SessionService:
             await current.save(using_db=connection, update_fields=["revoked"])
             if current.account_token_id:
                 await AccountTokenRecord.filter(id=current.account_token_id).using_db(connection).delete()
+
+    async def revoke_all(self, account: AccountRecord, *, connection: BaseDBAsyncClient | None = None) -> None:
+        """Revoke an account's sessions and their linked account tokens."""
+        if connection is None:
+            async with in_transaction() as transaction:
+                await self.revoke_all(account, connection=transaction)
+            return
+        sessions = await SessionRecord.filter(account_id=account.id).using_db(connection)
+        for session in sessions:
+            session.revoked = True
+            await session.save(using_db=connection, update_fields=["revoked"])
+            if session.account_token_id:
+                await AccountTokenRecord.filter(id=session.account_token_id).using_db(connection).delete()
 
     async def cleanup(self) -> None:
         now = datetime.now(timezone.utc)

@@ -281,3 +281,33 @@ async def test_verification_configuration_rejects_http_login_url(tmp_path, hostn
     )
     with pytest.raises(ValueError, match="Invalid verification or login URL"):
         resolve_configuration(path)
+
+
+@pytest.mark.anyio
+async def test_recovery_and_verification_replace_each_other_by_purpose():
+    from urllib.parse import parse_qs, urlsplit
+
+    from auth_guide.accounts.verification import EmailVerificationService
+
+    class Delivery:
+        sender = "provider@example.com"
+
+        async def send(self, message, recipients):
+            self.message = message
+
+    account = await AccountRecord.create(email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    delivery = Delivery()
+    service = EmailVerificationService(delivery, "https://example.com/verify", "https://example.com/recover")
+    await service.issue(account)
+    first = next(line for line in delivery.message.get_content().splitlines() if line.startswith("https://"))
+    old = parse_qs(urlsplit(first).query)["nonce"][0]
+    await service.issue(account, purpose="password_recovery")
+    second = next(line for line in delivery.message.get_content().splitlines() if line.startswith("https://"))
+    recovery = parse_qs(urlsplit(second).query)["nonce"][0]
+    assert not await service.confirm(account, old)
+    assert not await service.confirm(account, recovery)
+    assert not (await AccountRecord.get(id=account.id)).email_verified
+    await service.issue(account)
+    from auth_guide.accounts.models import EmailVerificationRecord
+
+    assert (await EmailVerificationRecord.get(account_id=account.id)).purpose == "email_verification"

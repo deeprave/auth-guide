@@ -115,7 +115,7 @@ Account responses include `email_verified` for the current address. New accounts
 | --- | --- | --- | --- |
 | `GET` | `/v1/accounts/me` | None | `200` `Account` |
 | `PATCH` | `/v1/accounts/me` | JSON: optional `email`, `full_name` | `200` `Account` |
-| `POST` | `/v1/accounts/me/password` | JSON: `password` (minimum 12 characters) | `200` `Account` |
+| `POST` | `/v1/accounts/me/password` | JSON: `current_password`, `password` (minimum 12 characters) | `200` `Account` and notification outcome |
 | `POST` | `/v1/accounts/me/close` | None | `200` `Account` with an immediate expiry |
 | `GET` | `/v1/accounts` | Optional query: `email` | `200` `Account[]`, or one `Account` when `email` is supplied |
 | `POST` | `/v1/accounts` | JSON: `email`, `password`, `grants`; optional `full_name`, timezone-aware `expires_at` | `201` `Account` |
@@ -187,6 +187,14 @@ verification_public_url = "https://auth.example.com/v1/email-verification/confir
 login_url = "https://auth.example.com:3000/login"
 ```
 
-Both URLs must use HTTPS, including on localhost; the verification URL must use the specified endpoint path. The two URLs must share a hostname; ports may differ. The login URL may include query parameters. A trusted provider component can call the internal verification service to send a link. Links expire after 24 hours and can be used once; issuing a new link invalidates the previous link even if delivery fails or its outcome is uncertain. A successful call means SMTP accepted the message. Creating accounts through the administrator API does not send mail; future password login will request verification after checking the password of an unverified account.
+Both URLs must use HTTPS, including on localhost; the verification URL must use the specified endpoint path. The two URLs must share a hostname; ports may differ. The login URL may include query parameters. A trusted provider component can call the internal verification service to send a link. Links expire after 24 hours and can be used once; issuing a new link invalidates the previous link even if delivery fails or its outcome is uncertain. A successful call means SMTP accepted the message. Creating accounts through the administrator API does not send mail; password login requests verification after checking the password of an unverified account.
 
-Following a link redirects to the configured login page with a five-minute, host-only, browser-readable `verification_code` cookie containing the URL-encoded verification code. Retrieving the link does not verify the address or consume the code. The cookie contains a secret and must not be logged. The separate UI reads and clears it and supplies the code in a hidden field on the login form. Future password login will first verify credentials, then consume a submitted code only when it belongs to that account and its current email; an invalid code prevents login. The UI displays the result beneath the login entry, with white text on green for success and white text on red for errors in light and dark modes. Password login and the UI are not implemented by this change.
+Following a link redirects to the configured login page with a five-minute, host-only, browser-readable `verification_code` cookie containing the URL-encoded verification code. Retrieving the link does not verify the address or consume the code. The cookie contains a secret and must not be logged. The separate UI reads and clears it and supplies the code in a hidden field on the login form. Password login first verifies credentials, then consume a submitted code only when it belongs to that account and its current email; an invalid code prevents login. The UI displays the result beneath the login entry, with white text on green for success and white text on red for errors in light and dark modes. The UI is implemented separately.
+
+## Password recovery
+
+Configure `recovery_public_url` as an HTTPS URL on the provider at `/v1/password-recovery/confirm` and `reset_url` as an HTTPS UI reset location on the same hostname. `POST /v1/password-recovery` accepts an email and always returns the same neutral accepted response, including for an unknown account or failed delivery.
+
+A recovery link transfers its code in a short-lived secure `recovery_code` cookie and redirects to the configured UI without consuming the code. Submit `code` and a new `password` to `POST /v1/password-recovery/complete`. Codes are one-time, expire after 24 hours, and share one per-account slot with email-verification codes; the most recent request invalidates the previous code. Successful recovery verifies the current email, changes the password and revokes sessions without creating a new session.
+
+Self-service changes require the current password; authorised administrator resets do not. All successful password changes revoke the account's sessions, retain independently issued account tokens, and report whether the password-change notification was accepted for delivery. A notification failure does not undo a password change.

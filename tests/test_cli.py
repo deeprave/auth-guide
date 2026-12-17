@@ -1216,3 +1216,20 @@ async def test_cli_uses_only_the_trusted_https_management_api(tmp_path, monkeypa
                 await serving
                 await store.aclose()
                 await authority.remove_system_trust(trust_store)
+
+
+def test_password_command_sends_current_and_new_password(monkeypatch):
+    from auth_guide import cli as cli_module
+
+    requests = []
+    old_credential = "old password value"
+    new_credential = "new password value"
+    monkeypatch.setenv("AUTH_GUIDE_TOKEN", "agt_example")
+    monkeypatch.setattr(cli_module, "_request", lambda address, token, method, path, body: requests.append(body) or {})
+    result = CliRunner().invoke(
+        cli, ["account", "password"], input="old password value\nnew password value\nnew password value\n"
+    )
+    assert result.exit_code == 0
+    assert requests == [{"current_password": old_credential, "password": new_credential}]
+    assert "old password value" not in result.output
+    assert "new password value" not in result.output

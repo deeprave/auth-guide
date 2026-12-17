@@ -6,7 +6,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from hashlib import sha256
-from typing import Protocol
+from typing import Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
@@ -30,11 +30,17 @@ class InactiveVerificationAccountError(Exception):
 class EmailVerificationService:
     """Issue one-time email verification links for trusted internal callers."""
 
-    def __init__(self, delivery: Delivery | None, public_url: str | None):
+    def __init__(self, delivery: Delivery | None, public_url: str | None, recovery_url: str | None = None):
         self.delivery = delivery
         self.public_url = public_url
+        self.recovery_url = recovery_url
 
-    async def issue(self, account: AccountRecord) -> None:
+    async def issue(
+        self,
+        account: AccountRecord,
+        *,
+        purpose: Literal["email_verification", "password_recovery"] = "email_verification",
+    ) -> None:
         nonce = secrets.token_urlsafe(32)
         verifier = sha256(nonce.encode("utf-8")).hexdigest()
         async with in_transaction() as connection:
@@ -47,19 +53,22 @@ class EmailVerificationService:
                 account=current,
                 email=current.email,
                 verifier=verifier,
+                purpose=purpose,
                 expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
                 using_db=connection,
             )
-        if self.delivery is None or self.public_url is None:
+        target_url = self.public_url if purpose == "email_verification" else self.recovery_url
+        if self.delivery is None or target_url is None:
             raise EmailDeliveryError("Email verification delivery is unavailable")
-        parts = urlsplit(self.public_url)
+        parts = urlsplit(target_url)
         query = urlencode([*parse_qsl(parts.query, keep_blank_values=True), ("nonce", nonce)])
         link = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
         message = EmailMessage()
         message["From"] = self.delivery.sender
         message["To"] = current.email
-        message["Subject"] = "Verify your email address"
-        message.set_content(f"Follow this link to verify your email address:\n\n{link}\n")
+        action = "verify your email address" if purpose == "email_verification" else "recover your password"
+        message["Subject"] = "Verify your email address" if purpose == "email_verification" else "Recover your password"
+        message.set_content(f"Follow this link to {action}:\n\n{link}\n")
         await self.delivery.send(message, [current.email])
 
     async def confirm(self, account: AccountRecord, nonce: str) -> bool:
@@ -67,7 +76,9 @@ class EmailVerificationService:
         verifier = sha256(nonce.encode("utf-8")).hexdigest()
         async with in_transaction() as connection:
             record = (
-                await EmailVerificationRecord.filter(verifier=verifier, account_id=account.id)
+                await EmailVerificationRecord.filter(
+                    verifier=verifier, account_id=account.id, purpose="email_verification"
+                )
                 .using_db(connection)
                 .first()
             )
