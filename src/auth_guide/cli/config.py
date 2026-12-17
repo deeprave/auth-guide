@@ -75,6 +75,8 @@ class CLIConfiguration:
     smtp: SMTPConfiguration | None = None
     verification_public_url: str | None = None
     login_url: str | None = None
+    recovery_public_url: str | None = None
+    reset_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +143,9 @@ def resolve_configuration(
     environment = os.environ if environ is None else environ
     values = _read_configuration_file(configuration_file)
     verification_public_url, login_url = _verification_locations(values)
+    recovery_public_url, reset_url = _verification_locations(
+        values, "recovery_public_url", "reset_url", "/v1/password-recovery/confirm"
+    )
     return CLIConfiguration(
         configuration_file=configuration_file,
         listen=_resolve_string(listen, environment.get("AG_LISTEN"), values.get("listen"), DEFAULT_ADDRESS),
@@ -163,14 +168,21 @@ def resolve_configuration(
         smtp=_smtp_configuration(values.get("smtp")),
         verification_public_url=verification_public_url,
         login_url=login_url,
+        recovery_public_url=recovery_public_url,
+        reset_url=reset_url,
         storage_root=storage_root or configuration_file.parent,
         namespace=namespace,
     )
 
 
-def _verification_locations(values: dict[str, object]) -> tuple[str | None, str | None]:
-    public = values.get("verification_public_url")
-    login = values.get("login_url")
+def _verification_locations(
+    values: dict[str, object],
+    public_key: str = "verification_public_url",
+    destination_key: str = "login_url",
+    expected_path: str = "/v1/email-verification/confirm",
+) -> tuple[str | None, str | None]:
+    public = values.get(public_key)
+    login = values.get(destination_key)
     if public is None and login is None:
         return None, None
     if not isinstance(public, str) or not isinstance(login, str):
@@ -186,7 +198,7 @@ def _verification_locations(values: dict[str, object]) -> tuple[str | None, str 
             or login_url.username is not None
             or provider_url.fragment
             or login_url.fragment
-            or provider_url.path != "/v1/email-verification/confirm"
+            or provider_url.path != expected_path
             or provider_url.query
             or provider_url.port == 0
             or login_url.port == 0

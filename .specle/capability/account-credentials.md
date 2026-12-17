@@ -28,3 +28,11 @@ and clear after successful self-service replacement.
 ### Scenario: A user replaces a password
 - **WHEN** an active account replaces its own password
 - **THEN** the verifier is stored and `must_change_password` is cleared
+
+## Requirement: Authenticated password changes and recovery
+
+Self-service password changes SHALL require the current password. An authorised administrator SHALL be able to reset a password without the current password, including their own. A valid purpose-bound recovery code SHALL allow a password change without a session and verify the current email. Self-service and recovery SHALL clear the password-change flag; administrator resets SHALL set it. Each successful change SHALL hand off a security email without waiting for SMTP or returning a delivery outcome.
+
+### Scenario: Recovery code changes a password
+- **WHEN** an eligible account presents its current, unexpired and unused password-recovery code with a valid new password
+- **THEN** the provider consumes the code, updates the password, verifies the current email and creates no session

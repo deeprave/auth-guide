@@ -6,9 +6,10 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from hashlib import sha256
-from typing import Protocol
+from itertools import count
+from typing import Literal, Protocol
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from tortoise.transactions import in_transaction
 
@@ -30,44 +31,86 @@ class InactiveVerificationAccountError(Exception):
 class EmailVerificationService:
     """Issue one-time email verification links for trusted internal callers."""
 
-    def __init__(self, delivery: Delivery | None, public_url: str | None):
+    def __init__(self, delivery: Delivery | None, public_url: str | None, recovery_url: str | None = None):
         self.delivery = delivery
         self.public_url = public_url
+        self.recovery_url = recovery_url
+        self._requests = count()
+        self._latest_issued: dict[UUID, int] = {}
+        self._issuance_lock = asyncio.Lock()
 
-    async def issue(self, account: AccountRecord) -> None:
+    def reserve_request(self) -> int:
+        """Assign an order before asynchronous request processing starts."""
+        return next(self._requests)
+
+    async def prepare_issue(
+        self,
+        account: AccountRecord,
+        *,
+        purpose: Literal["email_verification", "password_recovery"] = "email_verification",
+        request_order: int | None = None,
+    ) -> tuple[EmailMessage, str] | None:
+        """Replace the outstanding code in request order, before email hand-off."""
+        order = self.reserve_request() if request_order is None else request_order
         nonce = secrets.token_urlsafe(32)
         verifier = sha256(nonce.encode("utf-8")).hexdigest()
-        async with in_transaction() as connection:
-            current = await AccountRecord.including_inactive().using_db(connection).get(id=account.id)
-            if not current.is_active:
-                raise InactiveVerificationAccountError
-            await EmailVerificationRecord.filter(account_id=current.id).using_db(connection).delete()
-            await EmailVerificationRecord.create(
-                id=uuid4(),
-                account=current,
-                email=current.email,
-                verifier=verifier,
-                expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
-                using_db=connection,
-            )
-        if self.delivery is None or self.public_url is None:
+        async with self._issuance_lock:
+            if order < self._latest_issued.get(account.id, -1):
+                return None
+            async with in_transaction() as connection:
+                current = await AccountRecord.including_inactive().using_db(connection).get(id=account.id)
+                if not current.is_active:
+                    raise InactiveVerificationAccountError
+                await EmailVerificationRecord.filter(account_id=current.id).using_db(connection).delete()
+                await EmailVerificationRecord.create(
+                    id=uuid4(),
+                    account=current,
+                    email=current.email,
+                    verifier=verifier,
+                    purpose=purpose,
+                    expires_at=datetime.now(timezone.utc) + timedelta(minutes=60),
+                    using_db=connection,
+                )
+            self._latest_issued[current.id] = order
+        target_url = self.public_url if purpose == "email_verification" else self.recovery_url
+        if self.delivery is None or target_url is None:
             raise EmailDeliveryError("Email verification delivery is unavailable")
-        parts = urlsplit(self.public_url)
+        parts = urlsplit(target_url)
         query = urlencode([*parse_qsl(parts.query, keep_blank_values=True), ("nonce", nonce)])
         link = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
         message = EmailMessage()
         message["From"] = self.delivery.sender
         message["To"] = current.email
-        message["Subject"] = "Verify your email address"
-        message.set_content(f"Follow this link to verify your email address:\n\n{link}\n")
-        await self.delivery.send(message, [current.email])
+        action = "verify your email address" if purpose == "email_verification" else "recover your password"
+        message["Subject"] = "Verify your email address" if purpose == "email_verification" else "Recover your password"
+        message.set_content(f"Follow this link to {action}:\n\n{link}\n")
+        return message, current.email
+
+    async def send_prepared(self, prepared: tuple[EmailMessage, str]) -> None:
+        if self.delivery is None:
+            raise EmailDeliveryError("Email verification delivery is unavailable")
+        message, recipient = prepared
+        await self.delivery.send(message, [recipient])
+
+    async def issue(
+        self,
+        account: AccountRecord,
+        *,
+        purpose: Literal["email_verification", "password_recovery"] = "email_verification",
+        request_order: int | None = None,
+    ) -> None:
+        prepared = await self.prepare_issue(account, purpose=purpose, request_order=request_order)
+        if prepared is not None:
+            await self.send_prepared(prepared)
 
     async def confirm(self, account: AccountRecord, nonce: str) -> bool:
         """Consume a current nonce belonging to the trusted caller's account."""
         verifier = sha256(nonce.encode("utf-8")).hexdigest()
         async with in_transaction() as connection:
             record = (
-                await EmailVerificationRecord.filter(verifier=verifier, account_id=account.id)
+                await EmailVerificationRecord.filter(
+                    verifier=verifier, account_id=account.id, purpose="email_verification"
+                )
                 .using_db(connection)
                 .first()
             )

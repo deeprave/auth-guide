@@ -1,0 +1,34 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "complete",
+  "created_at": 1797391231,
+  "activated_at": 1797471048,
+  "progress": {
+    "tasks_completed": 21,
+    "tasks_total": 21
+  },
+  "verification": {
+    "status": "pass"
+  },
+  "review": {
+    "status": "resolved",
+    "findings": 0
+  },
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/51",
+    "head_branch": "feature/UT-472-secure-password-changes",
+    "target_branch": "main",
+    "commit": "ec80c9f6101eef056082a2a2100d6d476464958d",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/51",
+      "head_branch": "feature/UT-472-secure-password-changes",
+      "target_branch": "main"
+    }
+  },
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797485462,
+  "revision_note": "Delete pending session notifications when sessions are revoked.",
+  "archived_at": 1797485466
+}

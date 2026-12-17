@@ -8,10 +8,17 @@ from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
 
+from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.expressions import Q
 from tortoise.transactions import in_transaction
 
-from auth_guide.accounts.models import AccountRecord, AccountTokenRecord, SessionRecord, UsedRefreshRecord
+from auth_guide.accounts.models import (
+    AccountRecord,
+    AccountTokenRecord,
+    SessionNotificationRecord,
+    SessionRecord,
+    UsedRefreshRecord,
+)
 from auth_guide.accounts.tokens import generate_account_token
 
 
@@ -113,6 +120,7 @@ class SessionService:
                 if session is not None:
                     session.revoked = True
                     await session.save(using_db=connection, update_fields=["revoked"])
+                    await SessionNotificationRecord.filter(session_id=session.id).using_db(connection).delete()
                     if session.account_token_id:
                         await AccountTokenRecord.filter(id=session.account_token_id).using_db(connection).delete()
             else:
@@ -174,8 +182,56 @@ class SessionService:
                 return
             current.revoked = True
             await current.save(using_db=connection, update_fields=["revoked"])
+            await SessionNotificationRecord.filter(session_id=current.id).using_db(connection).delete()
             if current.account_token_id:
                 await AccountTokenRecord.filter(id=current.account_token_id).using_db(connection).delete()
+
+    async def revoke_all(
+        self,
+        account: AccountRecord,
+        *,
+        connection: BaseDBAsyncClient | None = None,
+        preserve_token_id: UUID | None = None,
+        notify_preserved: bool = False,
+    ) -> None:
+        """Revoke an account's sessions and their linked account tokens."""
+        if connection is None:
+            async with in_transaction() as transaction:
+                await self.revoke_all(
+                    account,
+                    connection=transaction,
+                    preserve_token_id=preserve_token_id,
+                    notify_preserved=notify_preserved,
+                )
+            return
+        sessions = await SessionRecord.filter(account_id=account.id).using_db(connection)
+        for session in sessions:
+            if preserve_token_id is not None and session.account_token_id == preserve_token_id and not session.revoked:
+                if notify_preserved:
+                    await SessionNotificationRecord.create(
+                        session=session, kind="password_changed", using_db=connection
+                    )
+                continue
+            session.revoked = True
+            await session.save(using_db=connection, update_fields=["revoked"])
+            await SessionNotificationRecord.filter(session_id=session.id).using_db(connection).delete()
+            if session.account_token_id:
+                await AccountTokenRecord.filter(id=session.account_token_id).using_db(connection).delete()
+
+    async def take_notifications(self, session: SessionRecord) -> list[dict[str, str]]:
+        """Hand off pending notifications for the live session once."""
+        async with in_transaction() as connection:
+            current = await SessionRecord.filter(id=session.id, revoked=False).using_db(connection).first()
+            if current is None:
+                return []
+            records = (
+                await SessionNotificationRecord.filter(session_id=current.id)
+                .using_db(connection)
+                .order_by("created_at")
+            )
+            result = [{"type": record.kind} for record in records]
+            await SessionNotificationRecord.filter(session_id=current.id).using_db(connection).delete()
+            return result
 
     async def cleanup(self) -> None:
         now = datetime.now(timezone.utc)

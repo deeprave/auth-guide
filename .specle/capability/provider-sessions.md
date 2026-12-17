@@ -31,3 +31,11 @@ Successful password login invokes internal session creation after credentials an
 ### Scenario: Password login creates a session
 - **WHEN** an eligible account successfully logs in with its password
 - **THEN** the provider creates the configured session pair and session-bound account token and returns their raw credentials once
+
+## Requirement: Password-change session lifecycle
+
+Authenticated password changes SHALL preserve the identified current session only when it belongs to the affected account and revoke other affected sessions and their linked tokens. Recovery SHALL revoke all affected sessions. Independently generated account tokens retain their own lifecycle. A preserved session can receive a session-scoped UI notification, which SHALL be deleted on hand-off or session revocation and SHALL NOT transfer to future sessions.
+
+### Scenario: Password changes
+- **WHEN** a password is changed through any supported path
+- **THEN** other sessions and their linked credentials are revoked, an identified current session is preserved, and independently generated tokens remain valid

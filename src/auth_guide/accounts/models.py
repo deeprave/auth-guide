@@ -209,6 +209,7 @@ class EmailVerificationRecord(Model):
     )
     email = fields.CharField(max_length=254)
     verifier = fields.CharField(max_length=64, unique=True)
+    purpose = fields.CharField(max_length=32, default="email_verification", db_default="email_verification")
     expires_at = fields.DatetimeField()
 
     class Meta:  # ty: ignore
@@ -234,6 +235,19 @@ class SessionRecord(Model):
 
     class Meta:  # ty: ignore
         table = "sessions"
+
+
+class SessionNotificationRecord(Model):
+    """A notification belonging only to one session."""
+
+    session_id: UUID
+    id = fields.UUIDField(primary_key=True)
+    session = fields.ForeignKeyField("accounts.SessionRecord", related_name="notifications", on_delete=fields.CASCADE)
+    kind = fields.CharField(max_length=64)
+    created_at = fields.DatetimeField(auto_now_add=True)
+
+    class Meta:  # ty: ignore
+        table = "session_notifications"
 
 
 class UsedRefreshRecord(Model):

@@ -21,6 +21,9 @@ from auth_guide.accounts import (
 from auth_guide.accounts.models import normalise_account_email, normalise_grants
 from auth_guide.secrets import MissingSecretError, PlatformSecretProvider
 
+ORIGINAL_CREDENTIAL = "original password"
+REPLACEMENT_CREDENTIAL = "replacement password"
+
 
 @dataclass
 class MemoryKeyring:
@@ -328,5 +331,403 @@ async def test_email_change_resets_verification_only_after_valid_change(tmp_path
             changed = await AccountRecord.get(id=account.id)
             assert changed.email == "admin@example.com"
             assert changed.email_verified is False
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_migration_preserves_existing_email_verification_code(tmp_path) -> None:
+    """A pre-purpose code remains usable as email verification after upgrade."""
+    from tortoise import Tortoise
+    from tortoise.connection import get_connection
+    from tortoise.migrations.api import migrate
+
+    from auth_guide.accounts.models import EmailVerificationRecord
+
+    keyring = MemoryKeyring()
+    namespace = "migration-purpose"
+    key = b"0" * 32
+    config = {
+        "use_tz": True,
+        "timezone": "UTC",
+        "connections": {
+            "default": {
+                "engine": "tortoise_sqlcipher.sqlite_sqlcipher",
+                "credentials": {
+                    "file_path": str(tmp_path / f"{namespace}.sqlite3"),
+                    "encryption_key": key,
+                },
+            }
+        },
+        "apps": {
+            "accounts": {"models": ["auth_guide.accounts.models"], "migrations": "auth_guide.accounts.migrations"}
+        },
+    }
+    async with PlatformSecretProvider(namespace, keyring) as secrets:
+        await secrets.store(await database_key_reference(tmp_path, namespace), b64encode(key).decode("ascii"))
+        await migrate(config=config, target="accounts.0004_email_verification_nonces")
+        connection = get_connection("default")
+        account_id, verification_id = str(uuid4()), str(uuid4())
+        await connection.execute_query(
+            "INSERT INTO accounts (id,email,email_comparison,grants,password_hash,created_at,must_change_password,email_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                account_id,
+                "member@example.com",
+                "member@example.com",
+                "[]",
+                "existing",
+                "2025-01-01T00:00:00+00:00",
+                False,
+                False,
+            ],
+        )
+        await connection.execute_query(
+            "INSERT INTO email_verifications (id,account_id,email,verifier,expires_at) VALUES (?, ?, ?, ?, ?)",
+            [verification_id, account_id, "member@example.com", "a" * 64, "2099-01-01T00:00:00+00:00"],
+        )
+        await Tortoise.close_connections()
+        store = AccountStore(tmp_path, secrets)
+        await store.start()
+        try:
+            await store.apply_migrations()
+            record = await EmailVerificationRecord.get(id=verification_id)
+            assert record.verifier == "a" * 64
+            assert record.purpose == "email_verification"
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_self_service_password_change_requires_current_and_revokes_sessions(tmp_path):
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    async with PlatformSecretProvider("change-password-test", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN])
+            await store.create_account(account, "original password")
+            sessions = SessionService()
+            issued = await sessions.create(account)
+            assert not await store.change_password(account, "wrong password", "replacement password", sessions)
+            assert await store.verify_password(account, "original password")
+            assert await sessions.resolve_access(issued.access_token) is not None
+            assert await store.change_password(account, "original password", "replacement password", sessions)
+            current = await AccountRecord.get(id=account.id)
+            assert await store.verify_password(current, "replacement password")
+            assert not current.must_change_password
+            assert await sessions.resolve_access(issued.access_token) is None
+            assert await sessions.refresh(issued.refresh_token) is None
+            assert await resolve_account_token(issued.account_token) is None
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_administrator_reset_revokes_sessions_and_sets_flag(tmp_path):
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    async with PlatformSecretProvider("admin-reset-test", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN])
+            await store.create_account(account, "original password")
+            service = SessionService()
+            session = await service.create(account)
+            await store.reset_password(account, "replacement password", sessions=service)
+            assert account.must_change_password
+            assert await store.verify_password(account, "replacement password")
+            assert await service.refresh(session.refresh_token) is None
+            assert await resolve_account_token(session.account_token) is None
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_recovery_code_changes_password_once_and_revokes_sessions(tmp_path):
+    from hashlib import sha256
+
+    from auth_guide.accounts.models import EmailVerificationRecord
+    from auth_guide.accounts.sessions import SessionService
+
+    async with PlatformSecretProvider("recover-test", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="member@example.com", grants=[])
+            await store.create_account(account, "original password")
+            sessions = SessionService()
+            old = await sessions.create(account)
+            record = await EmailVerificationRecord.create(
+                account=account,
+                email=account.email,
+                verifier=sha256(b"code").hexdigest(),
+                purpose="password_recovery",
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+            assert await store.recover_password("wrong", "replacement password", sessions) is None
+            recovered = await store.recover_password("code", "replacement password", sessions)
+            assert recovered is not None and recovered.email_verified and not recovered.must_change_password
+            assert await store.verify_password(recovered, "replacement password")
+            assert await sessions.refresh(old.refresh_token) is None
+            assert not await EmailVerificationRecord.filter(id=record.id).exists()
+            assert await store.recover_password("code", "another valid password", sessions) is None
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("case", ["expired", "wrong_purpose", "old_email"])
+async def test_recovery_rejects_invalid_code_state(tmp_path, case):
+    from hashlib import sha256
+
+    from auth_guide.accounts.models import EmailVerificationRecord
+    from auth_guide.accounts.sessions import SessionService
+
+    async with PlatformSecretProvider("recover-invalid", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="member@example.com", grants=[])
+            await store.create_account(account, "original password")
+            await EmailVerificationRecord.create(
+                account=account,
+                email="old@example.com" if case == "old_email" else account.email,
+                verifier=sha256(b"code").hexdigest(),
+                purpose="email_verification" if case == "wrong_purpose" else "password_recovery",
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=-1 if case == "expired" else 1),
+            )
+            assert await store.recover_password("code", "replacement password", SessionService()) is None
+            assert await store.verify_password(account, "original password")
+            assert not (await AccountRecord.get(id=account.id)).email_verified
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_reset_invalidates_concurrent_refresh_and_stale_login(tmp_path):
+    import asyncio
+
+    from auth_guide.accounts.sessions import SessionService
+
+    async with PlatformSecretProvider("reset-concurrency", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN])
+            await store.create_account(account, "original password")
+            stale = await AccountRecord.get(id=account.id)
+            sessions = SessionService()
+            old = await sessions.create(account)
+            refreshed, _ = await asyncio.gather(
+                sessions.refresh(old.refresh_token),
+                store.reset_password(account, "replacement password", sessions=sessions),
+            )
+            if refreshed is not None:
+                assert await sessions.resolve_access(refreshed.access_token) is None
+                assert await sessions.refresh(refreshed.refresh_token) is None
+            with pytest.raises(ValueError):
+                await sessions.create(stale, authenticated_login=True)
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_self_service_preserves_current_session(tmp_path):
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    async with PlatformSecretProvider("preserve-session", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN])
+            await store.create_account(account, "original password")
+            service = SessionService()
+            current, other = await service.create(account), await service.create(account)
+            token = await resolve_account_token(current.account_token)
+            assert token is not None
+            assert await store.change_password(
+                account, "original password", "replacement password", service, preserve_token_id=token.id
+            )
+            assert await service.resolve_access(current.access_token) is not None
+            assert await service.resolve_access(other.access_token) is None
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_admin_reset_requires_revocation_and_can_preserve_current_session(tmp_path):
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    async with PlatformSecretProvider("admin-preserve", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN])
+            await store.create_account(account, "original password")
+            service = SessionService()
+            current, other = await service.create(account), await service.create(account)
+            token = await resolve_account_token(current.account_token)
+            assert token is not None
+            await store.reset_password(account, "replacement password", sessions=service, preserve_token_id=token.id)
+            assert await service.resolve_access(current.access_token) is not None
+            assert await service.resolve_access(other.access_token) is None
+            with pytest.raises(TypeError):
+                await store.reset_password(account, "another valid password")  # ty: ignore[missing-argument]
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_expired_recovery_code_does_not_hash_password(tmp_path, monkeypatch):
+    from hashlib import sha256
+
+    from auth_guide.accounts.models import EmailVerificationRecord
+    from auth_guide.accounts.sessions import SessionService
+
+    async with PlatformSecretProvider("expired-recovery", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="member@example.com", grants=[])
+            await store.create_account(account, "original password")
+            await EmailVerificationRecord.create(
+                account=account,
+                email=account.email,
+                verifier=sha256(b"code").hexdigest(),
+                purpose="password_recovery",
+                expires_at=datetime.now(timezone.utc) - timedelta(seconds=1),
+            )
+
+            async def fail_hash(password):
+                pytest.fail("expired recovery code must not hash a password")
+
+            monkeypatch.setattr(store._passwords, "hash", fail_hash)
+            assert await store.recover_password("code", "replacement password", SessionService()) is None
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_password_change_preserves_current_session_and_notifies_ui(tmp_path):
+    import httpx
+
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.management_api import create_management_application
+
+    async with PlatformSecretProvider("session-notification", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN])
+            await store.create_account(account, "original password")
+            sessions = SessionService()
+            current, other = await sessions.create(account), await sessions.create(account)
+            app = create_management_application(store, sessions)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://example.com"
+            ) as client:
+                result = await client.post(
+                    "/v1/accounts/me/password",
+                    headers={"Authorization": f"Bearer {current.account_token}"},
+                    json={"current_password": ORIGINAL_CREDENTIAL, "password": REPLACEMENT_CREDENTIAL},
+                )
+                first = await client.get("/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"})
+                second = await client.get(
+                    "/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"}
+                )
+            await app.state.delivery_dispatcher.aclose()
+            assert result.status_code == 200
+            assert first.status_code == 200
+            assert first.json()["notifications"] == [{"type": "password_changed"}]
+            assert second.json()["notifications"] == []
+            assert await sessions.resolve_access(other.access_token) is None
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_recovery_password_survives_async_notification_failure(tmp_path):
+    from hashlib import sha256
+
+    import httpx
+
+    from auth_guide.accounts.models import EmailVerificationRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.verification import EmailVerificationService
+    from auth_guide.email_delivery import EmailDeliveryError
+    from auth_guide.management_api import create_management_application
+
+    class Delivery:
+        sender = "provider@example.com"
+        attempted = False
+
+        async def send(self, message, recipients):
+            self.attempted = True
+            raise EmailDeliveryError("delivery failed")
+
+    async with PlatformSecretProvider("recover-notice-failure", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="member@example.com", grants=[])
+            await store.create_account(account, "original password")
+            await EmailVerificationRecord.create(
+                account=account,
+                email=account.email,
+                verifier=sha256(b"code").hexdigest(),
+                purpose="password_recovery",
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+            delivery = Delivery()
+            app = create_management_application(store, SessionService(), EmailVerificationService(delivery, None))
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://example.com"
+            ) as client:
+                response = await client.post(
+                    "/v1/password-recovery/complete", json={"code": "code", "password": REPLACEMENT_CREDENTIAL}
+                )
+            await app.state.delivery_dispatcher.aclose()
+            assert response.status_code == 200
+            assert delivery.attempted
+            assert await store.verify_password(await AccountRecord.get(id=account.id), "replacement password")
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_admin_reset_own_account_preserves_only_current_session(tmp_path):
+    import httpx
+
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.management_api import create_management_application
+
+    async with PlatformSecretProvider("admin-own-session", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN, Grant.ACCOUNTS_MANAGE])
+            await store.create_account(account, "original password")
+            sessions = SessionService()
+            current, other = await sessions.create(account), await sessions.create(account)
+            app = create_management_application(store, sessions)
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://example.com"
+            ) as client:
+                response = await client.post(
+                    f"/v1/accounts/{account.id}/password",
+                    headers={"Authorization": f"Bearer {current.account_token}"},
+                    json={"password": REPLACEMENT_CREDENTIAL},
+                )
+                info = await client.get("/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"})
+            await app.state.delivery_dispatcher.aclose()
+            assert response.status_code == 200
+            assert info.json()["notifications"] == [{"type": "password_changed"}]
+            assert await sessions.resolve_access(other.access_token) is None
         finally:
             await store.aclose()

@@ -161,6 +161,7 @@ class ProviderServerRuntime:
                 ):
                     store = AccountStore(self._settings.config_dir, secrets)
                     cleanup_tasks = []
+                    application = None
                     try:
                         await store.start()
                         if await store.migration_required():
@@ -174,11 +175,17 @@ class ProviderServerRuntime:
                             getattr(configuration, "smtp", None), secrets, certificate_operations
                         )
                         verification = EmailVerificationService(
-                            delivery, getattr(configuration, "verification_public_url", None)
+                            delivery,
+                            getattr(configuration, "verification_public_url", None),
+                            getattr(configuration, "recovery_public_url", None),
                         )
                         cleanup_tasks.append(asyncio.create_task(verification.run_cleanup()))
                         application = create_management_application(
-                            store, sessions, verification, getattr(configuration, "login_url", None)
+                            store,
+                            sessions,
+                            verification,
+                            getattr(configuration, "login_url", None),
+                            getattr(configuration, "reset_url", None),
                         )
                         application.state.email_delivery = delivery
                         application.state.email_verification = verification
@@ -208,6 +215,8 @@ class ProviderServerRuntime:
                         for cleanup_task in cleanup_tasks:
                             with suppress(asyncio.CancelledError):
                                 await cleanup_task
+                        if application is not None:
+                            await application.state.delivery_dispatcher.aclose()
                         await store.aclose()
         except (
             AccountStoreError,

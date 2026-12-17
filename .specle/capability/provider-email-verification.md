@@ -6,7 +6,7 @@ Verify control of a provider account’s current email address.
 
 ## Requirement: Issue and consume verification links
 
-The provider exposes an asynchronous verification service that creates an account-bound nonce verifier with a 24-hour expiry and emails a configurable provider confirmation URL. Issuing a replacement always invalidates the previous nonce, even if replacement delivery is rejected or uncertain. SMTP acceptance is reported truthfully and secrets do not appear in ordinary errors or logs. A trusted caller can atomically confirm a valid nonce only for the authenticated account and its associated current email, then consume the nonce; expired records are cleaned up automatically.
+The provider exposes an asynchronous verification service that creates an account-bound nonce verifier with a 60-minute expiry and emails a configurable provider confirmation URL. Issuing a replacement always invalidates the previous nonce, even if replacement delivery is rejected or uncertain. Email delivery is handed off without waiting for SMTP; responses do not claim delivery and secrets do not appear in ordinary errors or logs. A trusted caller can atomically confirm a valid nonce only for the authenticated account and its associated current email, then consume the nonce; expired records are cleaned up automatically.
 
 ### Scenario: A replacement email fails
 
@@ -30,3 +30,11 @@ Password login verifies credentials before consuming a submitted code or issuing
 ### Scenario: Incorrect credentials accompany a code
 - **WHEN** a login submits incorrect credentials and a verification code
 - **THEN** the provider rejects login without consuming the code or issuing a verification email
+
+## Requirement: Shared verification and recovery codes
+
+Verification and password-recovery codes SHALL share one table and carry distinct purposes. Only one code may be outstanding per account across both purposes. Each new eligible request invalidates the previous code regardless of purpose or delivery outcome; requests are coordinated so an earlier request cannot replace a later one. Existing verification codes survive migration and remain verification-only.
+
+### Scenario: Recovery replaces verification
+- **WHEN** a recovery code is requested while an email-verification code is outstanding
+- **THEN** the prior verification code is invalidated and only the recovery code can be used for its own purpose

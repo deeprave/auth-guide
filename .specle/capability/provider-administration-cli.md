@@ -276,3 +276,11 @@ references SHALL use Python `\g<index>` or `\g<name>` syntax.
 ### Scenario: A rule preserves a captured prefix
 - **WHEN** a rule captures a non-sensitive prefix and replaces the remainder of its match
 - **THEN** its replacement can retain the prefix through `\g<1>` without changing surrounding text
+
+## Requirement: Self-service password change
+
+The self-service password command SHALL privately prompt for the current and replacement passwords and supply them to the self-service API. The authorised administrator reset command remains separate.
+
+### Scenario: CLI self-service change
+- **WHEN** an account holder changes their password using the CLI
+- **THEN** the CLI supplies the current password and replacement to the self-service API without echoing either
