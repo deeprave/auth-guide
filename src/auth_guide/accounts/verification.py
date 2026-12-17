@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from hashlib import sha256
@@ -15,6 +16,7 @@ from tortoise.transactions import in_transaction
 
 from auth_guide.accounts.models import AccountRecord, EmailVerificationRecord
 from auth_guide.email_delivery import EmailDeliveryError
+from auth_guide.email_templates import EmailRenderer
 
 
 class Delivery(Protocol):
@@ -24,17 +26,38 @@ class Delivery(Protocol):
     async def send(self, message: EmailMessage, recipients: list[str]) -> None: ...
 
 
+class EmailRendering(Protocol):
+    async def render(
+        self, kind: str, sender: str, recipient: str, *, name: str = "", url: str = ""
+    ) -> EmailMessage: ...
+
+
 class InactiveVerificationAccountError(Exception):
     """Verification cannot be issued to an inactive account."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PreparedVerification:
+    recipient: str
+    name: str
+    url: str
+    purpose: Literal["email_verification", "password_recovery"]
 
 
 class EmailVerificationService:
     """Issue one-time email verification links for trusted internal callers."""
 
-    def __init__(self, delivery: Delivery | None, public_url: str | None, recovery_url: str | None = None):
+    def __init__(
+        self,
+        delivery: Delivery | None,
+        public_url: str | None,
+        recovery_url: str | None = None,
+        renderer: EmailRendering | None = None,
+    ):
         self.delivery = delivery
         self.public_url = public_url
         self.recovery_url = recovery_url
+        self.renderer = renderer
         self._requests = count()
         self._latest_issued: dict[UUID, int] = {}
         self._issuance_lock = asyncio.Lock()
@@ -49,7 +72,7 @@ class EmailVerificationService:
         *,
         purpose: Literal["email_verification", "password_recovery"] = "email_verification",
         request_order: int | None = None,
-    ) -> tuple[EmailMessage, str] | None:
+    ) -> PreparedVerification | None:
         """Replace the outstanding code in request order, before email hand-off."""
         order = self.reserve_request() if request_order is None else request_order
         nonce = secrets.token_urlsafe(32)
@@ -78,19 +101,22 @@ class EmailVerificationService:
         parts = urlsplit(target_url)
         query = urlencode([*parse_qsl(parts.query, keep_blank_values=True), ("nonce", nonce)])
         link = urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
-        message = EmailMessage()
-        message["From"] = self.delivery.sender
-        message["To"] = current.email
-        action = "verify your email address" if purpose == "email_verification" else "recover your password"
-        message["Subject"] = "Verify your email address" if purpose == "email_verification" else "Recover your password"
-        message.set_content(f"Follow this link to {action}:\n\n{link}\n")
-        return message, current.email
+        return PreparedVerification(current.email, current.full_name or "", link, purpose)
 
-    async def send_prepared(self, prepared: tuple[EmailMessage, str]) -> None:
+    async def send_prepared(self, prepared: PreparedVerification) -> None:
         if self.delivery is None:
             raise EmailDeliveryError("Email verification delivery is unavailable")
-        message, recipient = prepared
-        await self.delivery.send(message, [recipient])
+        kind = "verification" if prepared.purpose == "email_verification" else "recovery"
+        if self.renderer is None:
+            async with EmailRenderer() as renderer:
+                message = await renderer.render(
+                    kind, self.delivery.sender, prepared.recipient, name=prepared.name, url=prepared.url
+                )
+        else:
+            message = await self.renderer.render(
+                kind, self.delivery.sender, prepared.recipient, name=prepared.name, url=prepared.url
+            )
+        await self.delivery.send(message, [prepared.recipient])
 
     async def issue(
         self,

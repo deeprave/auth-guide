@@ -1,0 +1,10 @@
+{
+  "$schema": "specle://schemas/tracker-links/1.0",
+  "sources": [],
+  "destination": {
+    "system": "linear",
+    "kind": "issue",
+    "id": "UT-474",
+    "url": "https://linear.app/uniquode/issue/UT-474/template-provider-emails"
+  }
+}

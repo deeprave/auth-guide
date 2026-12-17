@@ -666,9 +666,11 @@ async def test_recovery_password_survives_async_notification_failure(tmp_path):
     class Delivery:
         sender = "provider@example.com"
         attempted = False
+        content_type = None
 
         async def send(self, message, recipients):
             self.attempted = True
+            self.content_type = message.get_content_type()
             raise EmailDeliveryError("delivery failed")
 
     async with PlatformSecretProvider("recover-notice-failure", MemoryKeyring()) as secrets:
@@ -695,6 +697,7 @@ async def test_recovery_password_survives_async_notification_failure(tmp_path):
             await app.state.delivery_dispatcher.aclose()
             assert response.status_code == 200
             assert delivery.attempted
+            assert delivery.content_type == "multipart/alternative"
             assert await store.verify_password(await AccountRecord.get(id=account.id), "replacement password")
         finally:
             await store.aclose()

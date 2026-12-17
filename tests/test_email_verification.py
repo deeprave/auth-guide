@@ -62,7 +62,12 @@ async def test_issuance_sends_link_and_stores_only_its_verifier():
     service = EmailVerificationService(delivery, "https://example.com/v1/email-verification/confirm")
     before = datetime.now(timezone.utc)
     await service.issue(account)
-    link = next(line for line in delivery.message.get_content().splitlines() if line.startswith("https://"))
+    assert delivery.message.get_content_type() == "multipart/alternative"
+    link = next(
+        line
+        for line in delivery.message.get_body(preferencelist=("plain",)).get_content().splitlines()
+        if line.startswith("https://")
+    )
     nonce = parse_qs(urlsplit(link).query)["nonce"][0]
     record = await EmailVerificationRecord.get(account_id=account.id)
     assert delivery.recipients == [account.email]
@@ -254,7 +259,11 @@ async def test_replacement_during_delivery_invalidates_first_link():
     delivery.release_first.set()
     await first
     links = [
-        next(line for line in msg.get_content().splitlines() if line.startswith("https://"))
+        next(
+            line
+            for line in msg.get_body(preferencelist=("plain",)).get_content().splitlines()
+            if line.startswith("https://")
+        )
         for msg in delivery.messages
     ]
     nonces = [parse_qs(urlsplit(link).query)["nonce"][0] for link in links]
@@ -299,10 +308,18 @@ async def test_recovery_and_verification_replace_each_other_by_purpose():
     delivery = Delivery()
     service = EmailVerificationService(delivery, "https://example.com/verify", "https://example.com/recover")
     await service.issue(account)
-    first = next(line for line in delivery.message.get_content().splitlines() if line.startswith("https://"))
+    first = next(
+        line
+        for line in delivery.message.get_body(preferencelist=("plain",)).get_content().splitlines()
+        if line.startswith("https://")
+    )
     old = parse_qs(urlsplit(first).query)["nonce"][0]
     await service.issue(account, purpose="password_recovery")
-    second = next(line for line in delivery.message.get_content().splitlines() if line.startswith("https://"))
+    second = next(
+        line
+        for line in delivery.message.get_body(preferencelist=("plain",)).get_content().splitlines()
+        if line.startswith("https://")
+    )
     recovery = parse_qs(urlsplit(second).query)["nonce"][0]
     assert not await service.confirm(account, old)
     assert not await service.confirm(account, recovery)
@@ -363,3 +380,33 @@ async def test_new_codes_expire_after_one_hour(purpose):
     await service.issue(account, purpose=purpose)
     record = await EmailVerificationRecord.get(account_id=account.id)
     assert before + timedelta(minutes=60) <= record.expires_at <= datetime.now(timezone.utc) + timedelta(minutes=60)
+
+
+@pytest.mark.anyio
+async def test_verification_preparation_does_not_render_before_handoff():
+    from email.message import EmailMessage
+
+    from auth_guide.accounts.verification import EmailVerificationService
+
+    class Delivery:
+        sender = "sender@example.com"
+
+        async def send(self, message, recipients):
+            self.sent = True
+
+    class Renderer:
+        called = False
+
+        async def render(self, *args, **kwargs):
+            self.called = True
+            return EmailMessage()
+
+    account = await AccountRecord.create(id=uuid4(), email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    delivery = Delivery()
+    renderer = Renderer()
+    service = EmailVerificationService(delivery, "https://example.com/verify", renderer=renderer)
+    prepared = await service.prepare_issue(account)
+    assert prepared is not None
+    assert not renderer.called
+    await service.send_prepared(prepared)
+    assert renderer.called and delivery.sent

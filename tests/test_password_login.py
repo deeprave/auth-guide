@@ -181,7 +181,11 @@ async def test_unverified_login_sends_replacement_only_after_valid_password(data
         first = await login(TEST_CREDENTIAL)
         assert first.json() == {"status": "verification_requested"}
         await app.state.delivery_dispatcher.aclose()
-        first_url = next(x for x in delivery.messages[-1].get_content().splitlines() if x.startswith("https://"))
+        first_url = next(
+            x
+            for x in delivery.messages[-1].get_body(preferencelist=("plain",)).get_content().splitlines()
+            if x.startswith("https://")
+        )
         old_code = parse_qs(urlsplit(first_url).query)["nonce"][0]
         second = await login(TEST_CREDENTIAL)
         assert second.json() == {"status": "verification_requested"}

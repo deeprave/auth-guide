@@ -292,3 +292,11 @@ Provider configuration SHALL include a public signup setting that is disabled by
 ### Scenario: Signup has not been enabled
 - **WHEN** an operator runs the provider with default signup configuration
 - **THEN** the public signup operation rejects requests as disabled
+
+## Requirement: Email template overrides
+
+The optional TOML setting `email_template_dir` SHALL resolve relative to the selected configuration file. Individual files in that directory override packaged defaults; missing files fall back individually. Startup and reload invalidate cached assets, and the next use loads the current files.
+
+### Scenario: An override is changed
+- **WHEN** an operator edits an override and reloads the provider
+- **THEN** the next message loads and uses the refreshed asset

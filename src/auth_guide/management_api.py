@@ -3,7 +3,6 @@
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from email.message import EmailMessage
 from typing import Annotated, Self
 from urllib.parse import quote
 from uuid import UUID
@@ -32,6 +31,7 @@ from auth_guide.accounts.signup import valid_signup_name, valid_signup_password
 from auth_guide.accounts.verification import EmailVerificationService, InactiveVerificationAccountError
 from auth_guide.background_email import BackgroundEmail
 from auth_guide.email_delivery import EmailDeliveryError
+from auth_guide.email_templates import EmailRenderer
 from auth_guide.tls import LocalCertificateAuthority
 
 
@@ -259,12 +259,17 @@ def create_management_application(
         if delivery is None:
             logging.getLogger(__name__).warning("Password change notification could not be delivered")
             return
-        message = EmailMessage()
-        message["From"] = delivery.sender
-        message["To"] = account.email
-        message["Subject"] = "Your password was changed"
-        message.set_content("Your account password was changed.\n")
         try:
+            renderer = verification_service.renderer if verification_service else None
+            if renderer is None:
+                async with EmailRenderer() as temporary_renderer:
+                    message = await temporary_renderer.render(
+                        "password-changed", delivery.sender, account.email, name=account.full_name or ""
+                    )
+            else:
+                message = await renderer.render(
+                    "password-changed", delivery.sender, account.email, name=account.full_name or ""
+                )
             await delivery.send(message, [account.email])
         except EmailDeliveryError:
             logging.getLogger(__name__).warning("Password change notification could not be delivered")
