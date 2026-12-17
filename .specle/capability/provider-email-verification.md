@@ -38,3 +38,11 @@ Verification and password-recovery codes SHALL share one table and carry distinc
 ### Scenario: Recovery replaces verification
 - **WHEN** a recovery code is requested while an email-verification code is outstanding
 - **THEN** the prior verification code is invalidated and only the recovery code can be used for its own purpose
+
+## Requirement: Public signup verification
+
+Public signup SHALL initiate email verification immediately using asynchronous delivery hand-off, without claiming delivery. A subsequent valid login for an unverified account can request a replacement link.
+
+### Scenario: Verification delivery fails
+- **WHEN** a signup verification email is not delivered and the user later submits valid login credentials
+- **THEN** the account remains unverified and the provider requests a replacement verification email

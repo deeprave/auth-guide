@@ -106,3 +106,11 @@ The management API SHALL require the current password for self-service changes, 
 ### Scenario: Administrator resets own password
 - **WHEN** an authorised administrator targets their own account through an administrator reset route
 - **THEN** the reset does not require the current password
+
+## Requirement: Public account signup
+
+The HTTPS management API SHALL offer public signup when enabled in provider configuration, and SHALL reject signup with 403 when disabled. It SHALL accept a well-formed email, signup-compliant password and optional full name. A non-empty name SHALL contain alphabetic characters, spaces, apostrophes, hyphens and periods. Unexpected fields, invalid input and duplicate email addresses SHALL produce the same generic rejection. An accepted request SHALL create an unverified account without grants, return only `verification_requested` and create no session.
+
+### Scenario: Public signup is rejected
+- **WHEN** signup input is invalid or the email is already registered
+- **THEN** the provider returns the same generic rejection without changing an existing account
