@@ -13,7 +13,7 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from tortoise.exceptions import DoesNotExist, IntegrityError
 from tortoise.transactions import in_transaction
 from uvicorn import Config, Server
@@ -28,6 +28,7 @@ from auth_guide.accounts import (
 )
 from auth_guide.accounts.models import AccountExpiryTimezoneError, normalise_account_email
 from auth_guide.accounts.sessions import SessionService
+from auth_guide.accounts.signup import valid_signup_name, valid_signup_password
 from auth_guide.accounts.verification import EmailVerificationService, InactiveVerificationAccountError
 from auth_guide.background_email import BackgroundEmail
 from auth_guide.email_delivery import EmailDeliveryError
@@ -125,6 +126,14 @@ class AccountCreationRequest(RequestModel):
     password: str = Field(min_length=12)
 
 
+class SignupRequest(RequestModel):
+    """Public signup fields; provider-owned fields cannot be supplied."""
+
+    email: str
+    password: str
+    full_name: str | None = None
+
+
 class AccountSelfUpdate(RequestModel):
     """Fields an active account may update on itself."""
 
@@ -214,6 +223,8 @@ def create_management_application(
     verification_service: EmailVerificationService | None = None,
     login_url: str | None = None,
     reset_url: str | None = None,
+    signup_enabled: bool = False,
+    signup_dictionary: set[str] | frozenset[str] | None = None,
 ) -> FastAPI:
     """Create the provider's versioned management API application."""
     application = FastAPI(
@@ -241,6 +252,7 @@ def create_management_application(
     sessions = session_service or SessionService()
     dispatcher = BackgroundEmail()
     application.state.delivery_dispatcher = dispatcher
+    application.state.signup_enabled = signup_enabled
 
     async def notify_password_change(account: AccountRecord) -> None:
         delivery = verification_service.delivery if verification_service else None
@@ -664,6 +676,41 @@ def create_management_application(
     ) -> None:
         """Permanently delete an account using an email selector."""
         await (await resolve_account_by_email(email)).delete()
+
+    @application.post("/v1/accounts/signup", status_code=202)
+    async def public_signup(request: Request) -> dict:
+        """Create an unprivileged account and hand off email verification."""
+        if not signup_enabled:
+            raise HTTPException(status_code=403, detail="Signup is disabled")
+        if (
+            signup_dictionary is None
+            or verification_service is None
+            or verification_service.delivery is None
+            or not verification_service.public_url
+        ):
+            raise HTTPException(status_code=503, detail="Signup is unavailable")
+        try:
+            supplied = SignupRequest.model_validate(await request.json())
+            email = await normalise_account_email(supplied.email)
+            if not await valid_signup_password(supplied.password, signup_dictionary) or not await valid_signup_name(
+                supplied.full_name
+            ):
+                raise ValueError("Invalid signup")
+        except (ValueError, ValidationError, UnicodeError):
+            raise HTTPException(status_code=422, detail="Invalid signup request") from None
+        store = await require_store()
+        account = AccountRecord(email=email["email"], grants=[], full_name=supplied.full_name)
+        try:
+            await store.create_signup_account(account, supplied.password)
+        except (ValueError, IntegrityError):
+            raise HTTPException(status_code=422, detail="Invalid signup request") from None
+        try:
+            prepared = await verification_service.prepare_issue(account)
+            if prepared is not None:
+                dispatcher.submit(verification_service.send_prepared(prepared))
+        except EmailDeliveryError:
+            logging.getLogger(__name__).warning("Verification email could not be handed off")
+        return {"status": "verification_requested"}
 
     @application.get("/v1/accounts/{account_id}", response_model=AccountResponse)
     async def read_account(

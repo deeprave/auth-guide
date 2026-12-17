@@ -1,0 +1,34 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "complete",
+  "created_at": 1797391231,
+  "activated_at": 1797486693,
+  "progress": {
+    "tasks_completed": 9,
+    "tasks_total": 9
+  },
+  "verification": {
+    "status": "pass"
+  },
+  "review": {
+    "status": "pass",
+    "findings": 0
+  },
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/58",
+    "head_branch": "feature/UT-473-add-public-signup",
+    "target_branch": "main",
+    "commit": "9122b46f7764d0bf438d45df4720f3ae685475e4",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/58",
+      "head_branch": "feature/UT-473-add-public-signup",
+      "target_branch": "main"
+    }
+  },
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797489645,
+  "revision_note": "Record signup validation, configuration and verification decisions.",
+  "archived_at": 1797495473
+}

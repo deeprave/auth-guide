@@ -1,0 +1,9 @@
+# Requirements
+
+1. Public signup is configurable and disabled by default. While disabled, its endpoint returns 403 Forbidden.
+2. A signup request requires a well-formed email address and password, with an optional full name. Empty full names are allowed; a non-empty full name contains only alphabetic Unicode characters, spaces, apostrophes, hyphens and periods. Reject unexpected fields and validate input before account creation or email hand-off.
+3. Public signup passwords contain at least 12 characters, an uppercase letter, a lowercase letter, a digit and at least one of the following characters: `!@#$%^&*()_-+=;:’"<>,.?/\`. Reject a password that is a whole dictionary word after case-insensitive comparison with surrounding spaces trimmed and digits and punctuation removed, using a bundled word list. An embedded word alone is not a rejection. These extra complexity rules do not apply to privileged administrator account creation or password reset.
+4. All input-validation failures and duplicate email addresses produce the same generic rejection; none is reported as success or discloses the specific failing condition. Existing accounts are not changed by a duplicate signup.
+5. Accepted signup creates an account with no grants, unverified email and `must_change_password` false. It initiates verification immediately, hands email delivery off asynchronously, returns only `verification_requested` and creates no session. Grants are assigned by an administrator.
+6. Email-delivery outcomes are not claimed in the response. If the email is not received, a later valid login attempt can request a replacement verification link.
+7. Passwords and verification secrets do not appear in logs or ordinary responses. Tests exercise the public contract and its validation and failure boundaries.

@@ -27,6 +27,7 @@ CONFIGURATION_SCAFFOLD = """# auth-guide administration configuration
 # redactor_file = \"\"  # Optional path to ordered logging-redaction substitutions.
 # session_access_seconds = 86400
 # session_refresh_seconds = 129600
+# signup_enabled = false
 # verification_public_url = "https://localhost:8443/v1/email-verification/confirm"
 # login_url = "https://localhost:3000/login"
 # [smtp]
@@ -77,6 +78,7 @@ class CLIConfiguration:
     login_url: str | None = None
     recovery_public_url: str | None = None
     reset_url: str | None = None
+    signup_enabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,9 +172,17 @@ def resolve_configuration(
         login_url=login_url,
         recovery_public_url=recovery_public_url,
         reset_url=reset_url,
+        signup_enabled=_signup_enabled(values),
         storage_root=storage_root or configuration_file.parent,
         namespace=namespace,
     )
+
+
+def _signup_enabled(values: dict) -> bool:
+    value = values.get("signup_enabled", False)
+    if not isinstance(value, bool):
+        raise ValueError("signup_enabled must be a boolean")
+    return value
 
 
 def _verification_locations(

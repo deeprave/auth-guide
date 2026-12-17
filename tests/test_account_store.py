@@ -731,3 +731,197 @@ async def test_admin_reset_own_account_preserves_only_current_session(tmp_path):
             assert await sessions.resolve_access(other.access_token) is None
         finally:
             await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_public_signup_creates_unverified_account_without_forced_password_change(tmp_path):
+    async with PlatformSecretProvider("public-signup", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            account = AccountRecord(email="signup@example.com", grants=[])
+            await store.create_signup_account(account, "initial credential")
+            saved = await AccountRecord.get(id=account.id)
+            assert saved.grants == []
+            assert not saved.email_verified
+            assert not saved.must_change_password
+            assert await store.verify_password(saved, "initial credential")
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_signup_api_validates_and_creates_unverified_account(tmp_path):
+    import httpx
+
+    from auth_guide.accounts.models import EmailVerificationRecord, SessionRecord
+    from auth_guide.accounts.verification import EmailVerificationService
+    from auth_guide.management_api import create_management_application
+
+    class Delivery:
+        sender = "sender@example.com"
+        messages = []
+
+        async def send(self, message, recipients):
+            self.messages.append((message, recipients))
+
+    valid_credential = "AUniquePhrase123!"
+    async with PlatformSecretProvider("signup-api", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            delivery = Delivery()
+            verification = EmailVerificationService(delivery, "https://example.com/v1/email-verification/confirm")
+            app = create_management_application(
+                store, verification_service=verification, signup_enabled=True, signup_dictionary={"wonderful"}
+            )
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://example.com"
+            ) as client:
+                invalid = await client.post(
+                    "/v1/accounts/signup", json={"email": "invalid", "password": valid_credential}
+                )
+                result = await client.post(
+                    "/v1/accounts/signup",
+                    json={"email": "member@example.com", "password": valid_credential, "full_name": "Ada Smith"},
+                )
+                duplicate = await client.post(
+                    "/v1/accounts/signup", json={"email": "member@example.com", "password": valid_credential}
+                )
+                extra = await client.post(
+                    "/v1/accounts/signup",
+                    json={"email": "other@example.com", "password": valid_credential, "grants": ["guide:admin"]},
+                )
+            await app.state.delivery_dispatcher.aclose()
+            assert invalid.status_code == duplicate.status_code == extra.status_code == 422
+            assert invalid.json() == duplicate.json() == extra.json()
+            assert result.json() == {"status": "verification_requested"}
+            account = await AccountRecord.get(email="member@example.com")
+            assert account.grants == [] and not account.email_verified and not account.must_change_password
+            assert await SessionRecord.all().count() == 0
+            assert await EmailVerificationRecord.filter(account=account).count() == 1
+            assert len(delivery.messages) == 1
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_signup_disabled_rejects_even_invalid_request():
+    import httpx
+
+    from auth_guide.management_api import create_management_application
+
+    app = create_management_application()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        result = await client.post("/v1/accounts/signup", content=b"not json")
+    assert result.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_signup_delivery_failure_can_be_retried_by_login(tmp_path):
+    import httpx
+
+    from auth_guide.accounts.verification import EmailVerificationService
+    from auth_guide.email_delivery import EmailDeliveryError
+    from auth_guide.management_api import create_management_application
+
+    class Delivery:
+        sender = "sender@example.com"
+        attempts = 0
+
+        async def send(self, message, recipients):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise EmailDeliveryError("unavailable")
+
+    credential = "AnotherUnique123!"
+    async with PlatformSecretProvider("signup-retry", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            delivery = Delivery()
+            verification = EmailVerificationService(delivery, "https://example.com/v1/email-verification/confirm")
+            app = create_management_application(
+                store, verification_service=verification, signup_enabled=True, signup_dictionary=set()
+            )
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://example.com"
+            ) as client:
+                signup = await client.post(
+                    "/v1/accounts/signup", json={"email": "member@example.com", "password": credential}
+                )
+                await app.state.delivery_dispatcher.aclose()
+                login = await client.post(
+                    "/v1/sessions/login", json={"email": "member@example.com", "password": credential}
+                )
+                await app.state.delivery_dispatcher.aclose()
+            assert signup.status_code == 202 and login.status_code == 202
+            assert signup.json() == login.json() == {"status": "verification_requested"}
+            assert delivery.attempts == 2
+            assert not (await AccountRecord.get(email="member@example.com")).email_verified
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_concurrent_signup_only_creates_one_account(tmp_path):
+    import asyncio
+
+    import httpx
+
+    from auth_guide.accounts.verification import EmailVerificationService
+    from auth_guide.management_api import create_management_application
+
+    class Delivery:
+        sender = "sender@example.com"
+
+        async def send(self, message, recipients):
+            pass
+
+    credential = "AnotherUnique123!"
+    async with PlatformSecretProvider("signup-race", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            verification = EmailVerificationService(Delivery(), "https://example.com/v1/email-verification/confirm")
+            app = create_management_application(
+                store, verification_service=verification, signup_enabled=True, signup_dictionary=set()
+            )
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://example.com"
+            ) as client:
+                responses = await asyncio.gather(
+                    *[
+                        client.post("/v1/accounts/signup", json={"email": "member@example.com", "password": credential})
+                        for _ in range(2)
+                    ]
+                )
+            await app.state.delivery_dispatcher.aclose()
+            assert sorted(response.status_code for response in responses) == [202, 422]
+            assert await AccountRecord.including_inactive().filter(email="member@example.com").count() == 1
+        finally:
+            await store.aclose()
+
+
+@pytest.mark.anyio
+async def test_signup_unavailable_when_verification_is_not_configured(tmp_path):
+    import httpx
+
+    from auth_guide.management_api import create_management_application
+
+    async with PlatformSecretProvider("signup-unavailable", MemoryKeyring()) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        try:
+            app = create_management_application(store, signup_enabled=True, signup_dictionary=set())
+            credential = "AnotherUnique123!"
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://example.com"
+            ) as client:
+                result = await client.post(
+                    "/v1/accounts/signup", json={"email": "member@example.com", "password": credential}
+                )
+            assert result.status_code == 503
+            assert await AccountRecord.including_inactive().count() == 0
+        finally:
+            await store.aclose()

@@ -280,6 +280,15 @@ class AccountStore:
         account.must_change_password = True
         await account.save()
 
+    async def create_signup_account(self, account: AccountRecord, password: str) -> None:
+        """Persist a self-registered account without granting privileges."""
+        await self._require_migrated()
+        account.grants = []
+        account.email_verified = False
+        account.must_change_password = False
+        account.password_hash = await self._passwords.hash(password)
+        await account.save()
+
     async def reset_password(
         self, account: AccountRecord, password: str, *, sessions: Any, preserve_token_id: UUID | None = None
     ) -> None:

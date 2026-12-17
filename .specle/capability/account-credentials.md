@@ -36,3 +36,11 @@ Self-service password changes SHALL require the current password. An authorised 
 ### Scenario: Recovery code changes a password
 - **WHEN** an eligible account presents its current, unexpired and unused password-recovery code with a valid new password
 - **THEN** the provider consumes the code, updates the password, verifies the current email and creates no session
+
+## Requirement: Public signup password policy
+
+Public signup SHALL require a password of at least 12 characters containing uppercase and lowercase letters, a digit and a permitted special character. It SHALL reject a whole dictionary word after case-folding and removing digits and punctuation, using a bundled word list. These extra rules SHALL NOT change privileged administrator account creation or password reset.
+
+### Scenario: A dictionary word is decorated
+- **WHEN** a public signup password becomes a dictionary word after digits and punctuation are removed
+- **THEN** signup is rejected

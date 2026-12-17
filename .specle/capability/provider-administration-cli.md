@@ -284,3 +284,11 @@ The self-service password command SHALL privately prompt for the current and rep
 ### Scenario: CLI self-service change
 - **WHEN** an account holder changes their password using the CLI
 - **THEN** the CLI supplies the current password and replacement to the self-service API without echoing either
+
+## Requirement: Public signup configuration
+
+Provider configuration SHALL include a public signup setting that is disabled by default. Existing privileged account operations remain available independently of that setting.
+
+### Scenario: Signup has not been enabled
+- **WHEN** an operator runs the provider with default signup configuration
+- **THEN** the public signup operation rejects requests as disabled

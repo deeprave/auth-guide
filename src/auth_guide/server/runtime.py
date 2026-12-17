@@ -17,6 +17,7 @@ from uvicorn import Server
 
 from auth_guide.accounts import AccountStore, AccountStoreError
 from auth_guide.accounts.sessions import SessionService
+from auth_guide.accounts.signup import load_signup_dictionary
 from auth_guide.accounts.verification import EmailVerificationService
 from auth_guide.certificate_operations import CertificateOperations
 from auth_guide.email_delivery import EmailDelivery, resolve_smtp_configuration
@@ -180,12 +181,16 @@ class ProviderServerRuntime:
                             getattr(configuration, "recovery_public_url", None),
                         )
                         cleanup_tasks.append(asyncio.create_task(verification.run_cleanup()))
+                        signup_enabled = getattr(configuration, "signup_enabled", False)
+                        signup_dictionary = await load_signup_dictionary() if signup_enabled else None
                         application = create_management_application(
                             store,
                             sessions,
                             verification,
                             getattr(configuration, "login_url", None),
                             getattr(configuration, "reset_url", None),
+                            signup_enabled=signup_enabled,
+                            signup_dictionary=signup_dictionary,
                         )
                         application.state.email_delivery = delivery
                         application.state.email_verification = verification
