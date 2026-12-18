@@ -63,7 +63,8 @@
       "state": "decided",
       "decision": "decline",
       "route": null,
-      "rationale": "Previously declined by the user: no upgrade requirements for this reference implementation."
+      "rationale": "Previously declined by the user: no upgrade requirements for this reference implementation.",
+      "outcome": "Declined: upgrade instructions are outside the reference implementation release scope."
     },
     {
       "id": "pr60-4971917735",
@@ -80,9 +81,10 @@
       "rationale": "Describe security email hand-off without implying guaranteed delivery.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "release-0-8-0"
-      }
+      },
+      "outcome": "Changelog clarifies asynchronous SMTP hand-off without a delivery guarantee in bee4f16."
     },
     {
       "id": "pr60-4971917739",
@@ -99,9 +101,10 @@
       "rationale": "Clarify public endpoints and the credentials required by each session operation.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "release-0-8-0"
-      }
+      },
+      "outcome": "README clarifies public endpoints and session credentials in bee4f16."
     },
     {
       "id": "independent-followup-asynchronous",
@@ -119,8 +122,37 @@
       "rationale": "Clarify the asynchronous security email hand-off in the changelog.",
       "dispatch": {
         "workflow": "revise",
-        "state": "in-progress",
+        "state": "completed",
         "resulting_spec": "release-0-8-0"
+      },
+      "outcome": "Changelog explicitly describes asynchronous hand-off in bee4f16."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797561852,
+      "source_ids": [
+        "sourcery-4971917725",
+        "sourcery-4971917735",
+        "sourcery-4971917739",
+        "independent-review-followup-1"
+      ],
+      "item_ids": [
+        "pr60-4971917725",
+        "pr60-4971917735",
+        "pr60-4971917739",
+        "independent-followup-asynchronous"
+      ],
+      "counts": {
+        "total": 4,
+        "accepted": 3,
+        "varied": 0,
+        "no_action": 1,
+        "dispatched": 3,
+        "completed": 3,
+        "pending": 0,
+        "failed": 0
       }
     }
   ]
