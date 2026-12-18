@@ -1,0 +1,159 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797558948,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:9d3b26f9b30d4c88bfa51b841912126d0035c2a4bd9f20ebfc3881bf6aa5aaf7",
+      "outcome": "approve"
+    },
+    {
+      "id": "sourcery-4971917725",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/60#discussion_r4971917725",
+      "revision": "92deafde39ec4359fe143fecea29484f37de7a09"
+    },
+    {
+      "id": "sourcery-4971917735",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/60#discussion_r4971917735",
+      "revision": "92deafde39ec4359fe143fecea29484f37de7a09"
+    },
+    {
+      "id": "sourcery-4971917739",
+      "system": "github",
+      "kind": "pull-request-review-comment",
+      "url": "https://github.com/deeprave/auth-guide/pull/60#discussion_r4971917739",
+      "revision": "92deafde39ec4359fe143fecea29484f37de7a09"
+    },
+    {
+      "id": "independent-review-followup-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797560567,
+      "review_phase": "follow-up",
+      "implementation_revision": "sha256:cf426568a292a68bccfb28a9aec5cba5c9a19589571bf1ea804ae734554e9036",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-followup-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797560716,
+      "review_phase": "follow-up",
+      "implementation_revision": "sha256:9591a07119fa8dbe95aa566b7741c23d6054763ce0613c03c56a55e3e186ef93",
+      "outcome": "approve"
+    }
+  ],
+  "items": [
+    {
+      "id": "pr60-4971917725",
+      "sources": [
+        "sourcery-4971917725"
+      ],
+      "severity": "P2",
+      "description": "Restore legacy filename upgrade instructions",
+      "evidence": "README.md:33",
+      "analysis": "The user explicitly stated that this reference implementation has no upgrade requirements.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "Previously declined by the user: no upgrade requirements for this reference implementation.",
+      "outcome": "Declined: upgrade instructions are outside the reference implementation release scope."
+    },
+    {
+      "id": "pr60-4971917735",
+      "sources": [
+        "sourcery-4971917735"
+      ],
+      "severity": "P3",
+      "description": "Password alerts are not guaranteed",
+      "evidence": "CHANGELOG.md:13",
+      "analysis": "SMTP is optional and security email is handed off without a delivery guarantee.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Describe security email hand-off without implying guaranteed delivery.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "completed",
+        "resulting_spec": "release-0-8-0"
+      },
+      "outcome": "Changelog clarifies asynchronous SMTP hand-off without a delivery guarantee in bee4f16."
+    },
+    {
+      "id": "pr60-4971917739",
+      "sources": [
+        "sourcery-4971917739"
+      ],
+      "severity": "P3",
+      "description": "Public endpoints appear protected",
+      "evidence": "README.md:68",
+      "analysis": "The API reference states a blanket bearer requirement even though signup and other endpoints have different authentication requirements.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "Clarify public endpoints and the credentials required by each session operation.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "completed",
+        "resulting_spec": "release-0-8-0"
+      },
+      "outcome": "README clarifies public endpoints and session credentials in bee4f16."
+    },
+    {
+      "id": "independent-followup-asynchronous",
+      "sources": [
+        "independent-review-followup-1"
+      ],
+      "severity": "P3",
+      "description": "State that security email is handed off asynchronously",
+      "evidence": "CHANGELOG.md:13; .specle/specs/release-0-8-0/requirements.md:5",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "analysis": "The release requirement calls for explicitly describing the asynchronous hand-off.",
+      "recommendation": "State that the security email hand-off is asynchronous.",
+      "rationale": "Clarify the asynchronous security email hand-off in the changelog.",
+      "dispatch": {
+        "workflow": "revise",
+        "state": "completed",
+        "resulting_spec": "release-0-8-0"
+      },
+      "outcome": "Changelog explicitly describes asynchronous hand-off in bee4f16."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797561852,
+      "source_ids": [
+        "sourcery-4971917725",
+        "sourcery-4971917735",
+        "sourcery-4971917739",
+        "independent-review-followup-1"
+      ],
+      "item_ids": [
+        "pr60-4971917725",
+        "pr60-4971917735",
+        "pr60-4971917739",
+        "independent-followup-asynchronous"
+      ],
+      "counts": {
+        "total": 4,
+        "accepted": 3,
+        "varied": 0,
+        "no_action": 1,
+        "dispatched": 3,
+        "completed": 3,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
+}
