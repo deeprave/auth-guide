@@ -1,0 +1,23 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "approved",
+  "created_at": 1797558625,
+  "activated_at": 1797558678,
+  "progress": {
+    "tasks_completed": 5,
+    "tasks_total": 5
+  },
+  "verification": {
+    "status": "pass"
+  },
+  "review": {
+    "status": "pass",
+    "findings": 0
+  },
+  "delivery": null,
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797558948,
+  "revision_note": "Review README and omit upgrade procedures for the reference implementation."
+}

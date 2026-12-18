@@ -30,7 +30,7 @@ Use `--namespace NAME` to isolate one provider's platform-secret entries, encryp
 
 Use `--configdir DIRECTORY` or `AG_CONFIGDIR` to select the provider storage root. The precedence is `--configdir`, `AG_CONFIGDIR`, the parent directory of an explicit `--config` or `AG_CONFIG` file, then the platform default. An explicit configuration file remains selected when a storage-root override is present; otherwise auth-guide uses `{configdir}/{namespace}-config.toml`.
 
-Within the selected storage root, each namespace uses `{namespace}.lifecycle.lock`, `{namespace}.sqlite3`, `{namespace}.pid`, `{namespace}.meta.json`, `{namespace}-certificates.json`, and `{namespace}-config.toml`. This is a breaking filename change: manually rename existing `auth-guide.lifecycle.lock`, `auth-guide.sqlite3`, `auth-guide.pid`, `auth-guide.meta.json`, `certificates.json`, and `config.toml` before upgrading. Legacy filenames are not read.
+Within the selected storage root, each namespace uses `{namespace}.lifecycle.lock`, `{namespace}.sqlite3`, `{namespace}.pid`, `{namespace}.meta.json`, `{namespace}-certificates.json`, and `{namespace}-config.toml`.
 
 ## Logging redaction
 
@@ -60,6 +60,20 @@ When the email is unverified and no code is supplied, correct credentials trigge
 A session includes a session access token, refresh token and session-specific account token. Use the account token as the bearer for management API calls. Use the session access token as the bearer for `GET /v1/sessions/me` and `DELETE /v1/sessions/me`; submit the refresh token as `{"refresh_token": "..."}` to `POST /v1/sessions/refresh`. Refresh returns replacement credentials and revokes the previous session-specific account token. Reusing a consumed refresh token revokes the entire session, so clients must coordinate refresh attempts and sign in again after a failed or repeated refresh. Responses containing credentials use `Cache-Control: no-store`.
 
 Expired session records are cleaned up automatically; validity is checked on every request regardless of cleanup timing. User-generated account tokens retain their independent lifecycle. Never put credentials in URLs or logs.
+
+The signup, login, session and recovery operations are:
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/v1/accounts/signup` | Create an unverified account when public signup is enabled |
+| `POST` | `/v1/sessions/login` | Authenticate a password and create a session after email verification |
+| `GET` | `/v1/sessions/me` | Inspect the current session and receive pending notifications |
+| `POST` | `/v1/sessions/refresh` | Rotate session credentials |
+| `DELETE` | `/v1/sessions/me` | Revoke the current session |
+| `GET` | `/v1/email-verification/confirm` | Hand off a verification link to the login UI |
+| `POST` | `/v1/password-recovery` | Request password recovery |
+| `GET` | `/v1/password-recovery/confirm` | Hand off a recovery link to the reset UI |
+| `POST` | `/v1/password-recovery/complete` | Set a new password using a recovery code |
 
 ## Running the local provider
 
