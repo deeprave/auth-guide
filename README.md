@@ -113,7 +113,9 @@ $ auth-guide server stop
 
 This reference implementation exposes a bearer-authentication decision endpoint and a separate HTTPS management API. Alternative providers can implement the same contracts without using this database, CLI, or internal code.
 
-Authentication and management endpoints require an `Authorization: Bearer <token>` header and return JSON. UUID values are strings; timestamps are ISO 8601 strings. An `Account` response contains `id`, `email`, `grants`, `created_at`, `expires_at`, `full_name`, and `must_change_password`. A `Token` response contains `id`, `account_id`, `label`, `scopes`, and `created_at`. Successful deletion returns `204 No Content`.
+The Guide authentication decision and account and token management operations require an account bearer token in an `Authorization: Bearer <token>` header. Signup, password login, verification hand-off and password recovery do not require a bearer token. Session inspection and logout require a session access bearer token; session refresh takes a refresh token in its JSON body.
+
+Responses use JSON unless otherwise stated. UUID values are strings; timestamps are ISO 8601 strings. An `Account` response contains `id`, `email`, `email_verified`, `grants`, `created_at`, `expires_at`, `full_name`, and `must_change_password`. A `Token` response contains `id`, `account_id`, `label`, `scopes`, and `created_at`. Successful deletion returns `204 No Content`.
 
 `GET /openapi.json` does not require bearer authentication and returns the machine-readable OpenAPI description of the authentication and management endpoints. Interactive API documentation is disabled.
 

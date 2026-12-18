@@ -10,7 +10,7 @@
 
 ### Changed
 
-- Accounts expose email verification state. Self-service password changes require the current password; password changes and recovery revoke affected sessions and send security notifications.
+- Accounts expose email verification state. Self-service password changes require the current password; password changes and recovery revoke affected sessions and asynchronously hand off security email when SMTP is configured, without guaranteeing delivery.
 - Session-bound account tokens follow the account's current grants, while independently issued tokens retain their own lifecycle.
 - Updated runtime and development dependencies, and added required CI verification and GitHub Actions dependency locking.
 

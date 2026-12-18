@@ -1,12 +1,12 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "approved",
+  "status": "committed",
   "created_at": 1797558625,
   "activated_at": 1797558678,
   "progress": {
-    "tasks_completed": 5,
-    "tasks_total": 5
+    "tasks_completed": 8,
+    "tasks_total": 8
   },
   "verification": {
     "status": "pass"
@@ -15,9 +15,14 @@
     "status": "pass",
     "findings": 0
   },
-  "delivery": null,
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/60",
+    "head_branch": "release/UT-475-release-0-8-0",
+    "target_branch": "main",
+    "commit": "92deafde39ec4359fe143fecea29484f37de7a09"
+  },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797558948,
-  "revision_note": "Review README and omit upgrade procedures for the reference implementation."
+  "updated_at": 1797560747,
+  "revision_note": "Add an explicit asynchronous security email hand-off description."
 }
