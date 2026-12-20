@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "approved",
+  "status": "committed",
   "created_at": 1797756538,
   "activated_at": 1797756677,
   "progress": {
@@ -15,9 +15,14 @@
     "status": "pass",
     "findings": 0
   },
-  "delivery": null,
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/61",
+    "head_branch": "feature/UT-476-refactor-endpoints",
+    "target_branch": "main",
+    "commit": "561f0d3c18b6c675166d2346c060734326b3cb2f"
+  },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797801173,
+  "updated_at": 1797802440,
   "revision_note": "Keep POST /v1/authenticate as the sole compatibility endpoint and compose routes from supplied prefixes and version."
 }
