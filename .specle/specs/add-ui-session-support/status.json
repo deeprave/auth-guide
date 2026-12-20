@@ -1,0 +1,22 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "distilled",
+  "created_at": 1797739258,
+  "activated_at": 1797739400,
+  "progress": {
+    "tasks_completed": 0,
+    "tasks_total": 8
+  },
+  "verification": {
+    "status": "not-run"
+  },
+  "review": {
+    "status": "not-run"
+  },
+  "delivery": null,
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797756560,
+  "revision_note": "Move provider endpoint reorganisation into independent refactor-endpoints definition."
+}

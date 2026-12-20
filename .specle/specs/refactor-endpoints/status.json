@@ -1,0 +1,23 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "approved",
+  "created_at": 1797756538,
+  "activated_at": 1797756677,
+  "progress": {
+    "tasks_completed": 8,
+    "tasks_total": 8
+  },
+  "verification": {
+    "status": "pass"
+  },
+  "review": {
+    "status": "pass",
+    "findings": 0
+  },
+  "delivery": null,
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797801173,
+  "revision_note": "Keep POST /v1/authenticate as the sole compatibility endpoint and compose routes from supplied prefixes and version."
+}

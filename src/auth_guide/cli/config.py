@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from auth_guide.config_paths import get_auth_config_dir
+from auth_guide.endpoint_paths import EndpointPaths
 from auth_guide.provider import DEFAULT_NAMESPACE, validate_namespace
 from auth_guide.secrets import SecretReference
 
@@ -29,7 +30,7 @@ CONFIGURATION_SCAFFOLD = """# auth-guide administration configuration
 # session_refresh_seconds = 129600
 # signup_enabled = false
 # email_template_dir = ""  # Optional local email template overrides.
-# verification_public_url = "https://localhost:8443/v1/email-verification/confirm"
+# verification_public_url = "https://localhost:8443/rest/v1/email-verification/confirm"
 # login_url = "https://localhost:3000/login"
 # [smtp]
 # host = { keyring = "smtp-host" }  # A literal hostname is also supported.
@@ -81,6 +82,7 @@ class CLIConfiguration:
     reset_url: str | None = None
     signup_enabled: bool = False
     email_template_dir: Path | None = None
+    endpoint_paths: EndpointPaths = EndpointPaths()
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,13 +144,17 @@ def resolve_configuration(
     storage_root: Path | None = None,
     namespace: str = DEFAULT_NAMESPACE,
     environ: Mapping[str, str] | None = None,
+    endpoint_paths: EndpointPaths | None = None,
 ) -> CLIConfiguration:
     """Resolve settings from arguments, environment, TOML, then defaults."""
     environment = os.environ if environ is None else environ
     values = _read_configuration_file(configuration_file)
-    verification_public_url, login_url = _verification_locations(values)
+    route_paths = endpoint_paths or EndpointPaths()
+    verification_public_url, login_url = _verification_locations(
+        values, expected_path=f"{route_paths.browser}/email-verification/confirm"
+    )
     recovery_public_url, reset_url = _verification_locations(
-        values, "recovery_public_url", "reset_url", "/v1/password-recovery/confirm"
+        values, "recovery_public_url", "reset_url", f"{route_paths.browser}/password-recovery/confirm"
     )
     return CLIConfiguration(
         configuration_file=configuration_file,
@@ -178,6 +184,7 @@ def resolve_configuration(
         email_template_dir=_resolve_optional_config_path(values.get("email_template_dir"), configuration_file),
         storage_root=storage_root or configuration_file.parent,
         namespace=namespace,
+        endpoint_paths=route_paths,
     )
 
 
@@ -192,7 +199,7 @@ def _verification_locations(
     values: dict[str, object],
     public_key: str = "verification_public_url",
     destination_key: str = "login_url",
-    expected_path: str = "/v1/email-verification/confirm",
+    expected_path: str = f"{EndpointPaths().browser}/email-verification/confirm",
 ) -> tuple[str | None, str | None]:
     public = values.get(public_key)
     login = values.get(destination_key)

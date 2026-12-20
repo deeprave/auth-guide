@@ -633,13 +633,15 @@ async def test_password_change_preserves_current_session_and_notifies_ui(tmp_pat
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
                 result = await client.post(
-                    "/v1/accounts/me/password",
+                    "/api/v1/accounts/me/password",
                     headers={"Authorization": f"Bearer {current.account_token}"},
                     json={"current_password": ORIGINAL_CREDENTIAL, "password": REPLACEMENT_CREDENTIAL},
                 )
-                first = await client.get("/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"})
+                first = await client.get(
+                    "/api/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"}
+                )
                 second = await client.get(
-                    "/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"}
+                    "/api/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"}
                 )
             await app.state.delivery_dispatcher.aclose()
             assert result.status_code == 200
@@ -692,7 +694,7 @@ async def test_recovery_password_survives_async_notification_failure(tmp_path):
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
                 response = await client.post(
-                    "/v1/password-recovery/complete", json={"code": "code", "password": REPLACEMENT_CREDENTIAL}
+                    "/api/v1/password-recovery/complete", json={"code": "code", "password": REPLACEMENT_CREDENTIAL}
                 )
             await app.state.delivery_dispatcher.aclose()
             assert response.status_code == 200
@@ -723,11 +725,13 @@ async def test_admin_reset_own_account_preserves_only_current_session(tmp_path):
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
                 response = await client.post(
-                    f"/v1/accounts/{account.id}/password",
+                    f"/api/v1/accounts/{account.id}/password",
                     headers={"Authorization": f"Bearer {current.account_token}"},
                     json={"password": REPLACEMENT_CREDENTIAL},
                 )
-                info = await client.get("/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"})
+                info = await client.get(
+                    "/api/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"}
+                )
             await app.state.delivery_dispatcher.aclose()
             assert response.status_code == 200
             assert info.json()["notifications"] == [{"type": "password_changed"}]
@@ -774,7 +778,7 @@ async def test_signup_api_validates_and_creates_unverified_account(tmp_path):
         await store.initialise()
         try:
             delivery = Delivery()
-            verification = EmailVerificationService(delivery, "https://example.com/v1/email-verification/confirm")
+            verification = EmailVerificationService(delivery, "https://example.com/rest/v1/email-verification/confirm")
             app = create_management_application(
                 store, verification_service=verification, signup_enabled=True, signup_dictionary={"wonderful"}
             )
@@ -782,17 +786,17 @@ async def test_signup_api_validates_and_creates_unverified_account(tmp_path):
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
                 invalid = await client.post(
-                    "/v1/accounts/signup", json={"email": "invalid", "password": valid_credential}
+                    "/api/v1/accounts/signup", json={"email": "invalid", "password": valid_credential}
                 )
                 result = await client.post(
-                    "/v1/accounts/signup",
+                    "/api/v1/accounts/signup",
                     json={"email": "member@example.com", "password": valid_credential, "full_name": "Ada Smith"},
                 )
                 duplicate = await client.post(
-                    "/v1/accounts/signup", json={"email": "member@example.com", "password": valid_credential}
+                    "/api/v1/accounts/signup", json={"email": "member@example.com", "password": valid_credential}
                 )
                 extra = await client.post(
-                    "/v1/accounts/signup",
+                    "/api/v1/accounts/signup",
                     json={"email": "other@example.com", "password": valid_credential, "grants": ["guide:admin"]},
                 )
             await app.state.delivery_dispatcher.aclose()
@@ -816,7 +820,7 @@ async def test_signup_disabled_rejects_even_invalid_request():
 
     app = create_management_application()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        result = await client.post("/v1/accounts/signup", content=b"not json")
+        result = await client.post("/api/v1/accounts/signup", content=b"not json")
     assert result.status_code == 403
 
 
@@ -843,7 +847,7 @@ async def test_signup_delivery_failure_can_be_retried_by_login(tmp_path):
         await store.initialise()
         try:
             delivery = Delivery()
-            verification = EmailVerificationService(delivery, "https://example.com/v1/email-verification/confirm")
+            verification = EmailVerificationService(delivery, "https://example.com/rest/v1/email-verification/confirm")
             app = create_management_application(
                 store, verification_service=verification, signup_enabled=True, signup_dictionary=set()
             )
@@ -851,11 +855,11 @@ async def test_signup_delivery_failure_can_be_retried_by_login(tmp_path):
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
                 signup = await client.post(
-                    "/v1/accounts/signup", json={"email": "member@example.com", "password": credential}
+                    "/api/v1/accounts/signup", json={"email": "member@example.com", "password": credential}
                 )
                 await app.state.delivery_dispatcher.aclose()
                 login = await client.post(
-                    "/v1/sessions/login", json={"email": "member@example.com", "password": credential}
+                    "/api/v1/sessions/login", json={"email": "member@example.com", "password": credential}
                 )
                 await app.state.delivery_dispatcher.aclose()
             assert signup.status_code == 202 and login.status_code == 202
@@ -886,7 +890,9 @@ async def test_concurrent_signup_only_creates_one_account(tmp_path):
         store = AccountStore(tmp_path, secrets)
         await store.initialise()
         try:
-            verification = EmailVerificationService(Delivery(), "https://example.com/v1/email-verification/confirm")
+            verification = EmailVerificationService(
+                Delivery(), "https://example.com/rest/v1/email-verification/confirm"
+            )
             app = create_management_application(
                 store, verification_service=verification, signup_enabled=True, signup_dictionary=set()
             )
@@ -895,7 +901,9 @@ async def test_concurrent_signup_only_creates_one_account(tmp_path):
             ) as client:
                 responses = await asyncio.gather(
                     *[
-                        client.post("/v1/accounts/signup", json={"email": "member@example.com", "password": credential})
+                        client.post(
+                            "/api/v1/accounts/signup", json={"email": "member@example.com", "password": credential}
+                        )
                         for _ in range(2)
                     ]
                 )
@@ -922,7 +930,7 @@ async def test_signup_unavailable_when_verification_is_not_configured(tmp_path):
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
                 result = await client.post(
-                    "/v1/accounts/signup", json={"email": "member@example.com", "password": credential}
+                    "/api/v1/accounts/signup", json={"email": "member@example.com", "password": credential}
                 )
             assert result.status_code == 503
             assert await AccountRecord.including_inactive().count() == 0

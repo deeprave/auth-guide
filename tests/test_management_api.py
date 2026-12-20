@@ -139,16 +139,16 @@ async def test_management_application_publishes_openapi_without_interactive_docu
     transport = httpx.ASGITransport(app=application)
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
-        openapi_response = await client.get("/openapi.json")
+        openapi_response = await client.get("/api/openapi.json")
         swagger_response = await client.get("/docs")
         redoc_response = await client.get("/redoc")
 
     assert openapi_response.status_code == 200
     assert openapi_response.json()["openapi"]
-    assert "/v1/authenticate" in openapi_response.json()["paths"]
-    assert "/v1/setup" not in openapi_response.json()["paths"]
-    assert "/v1/accounts" in openapi_response.json()["paths"]
-    assert "/v1/tokens" in openapi_response.json()["paths"]
+    assert "/api/v1/authenticate" in openapi_response.json()["paths"]
+    assert "/api/v1/setup" not in openapi_response.json()["paths"]
+    assert "/api/v1/accounts" in openapi_response.json()["paths"]
+    assert "/api/v1/tokens" in openapi_response.json()["paths"]
     assert swagger_response.status_code == 404
     assert redoc_response.status_code == 404
 
@@ -188,22 +188,22 @@ async def test_management_server_serves_only_trusted_https(tmp_path) -> None:
                 trusted_context = ssl.create_default_context(cadata=await authority.get_root_certificate())
                 async with httpx.AsyncClient(verify=trusted_context) as client:
                     base_url = f"https://localhost:{port}"
-                    openapi = await client.get(f"{base_url}/openapi.json")
+                    openapi = await client.get(f"{base_url}/api/openapi.json")
                     bearer = issued.raw_value
                     headers = {"Authorization": f"Bearer {bearer}"}
 
-                    authenticated = await client.post(f"{base_url}/v1/authenticate", headers=headers)
-                    own_account = await client.get(f"{base_url}/v1/accounts/me", headers=headers)
+                    authenticated = await client.post(f"{base_url}/api/v1/authenticate", headers=headers)
+                    own_account = await client.get(f"{base_url}/api/v1/accounts/me", headers=headers)
                     own_update = await client.patch(
-                        f"{base_url}/v1/accounts/me", headers=headers, json={"full_name": "Admin User"}
+                        f"{base_url}/api/v1/accounts/me", headers=headers, json={"full_name": "Admin User"}
                     )
                     own_password = await client.post(
-                        f"{base_url}/v1/accounts/me/password",
+                        f"{base_url}/api/v1/accounts/me/password",
                         headers=headers,
                         json={"current_password": INITIAL_TEST_CREDENTIAL, "password": NEW_TEST_CREDENTIAL},
                     )
                     created = await client.post(
-                        f"{base_url}/v1/accounts",
+                        f"{base_url}/api/v1/accounts",
                         headers=headers,
                         json={
                             "email": "member@example.com",
@@ -212,23 +212,25 @@ async def test_management_server_serves_only_trusted_https(tmp_path) -> None:
                         },
                     )
                     account_id = created.json()["id"]
-                    listed = await client.get(f"{base_url}/v1/accounts", headers=headers)
-                    read = await client.get(f"{base_url}/v1/accounts/{account_id}", headers=headers)
+                    listed = await client.get(f"{base_url}/api/v1/accounts", headers=headers)
+                    read = await client.get(f"{base_url}/api/v1/accounts/{account_id}", headers=headers)
                     updated = await client.patch(
-                        f"{base_url}/v1/accounts/{account_id}",
+                        f"{base_url}/api/v1/accounts/{account_id}",
                         headers=headers,
                         json={"grants": ["accounts:read"]},
                     )
                     reset = await client.post(
-                        f"{base_url}/v1/accounts/{account_id}/password",
+                        f"{base_url}/api/v1/accounts/{account_id}/password",
                         headers=headers,
                         json={"password": "new password"},
                     )
                     own_token = await client.post(
-                        f"{base_url}/v1/tokens", headers=headers, json={"label": "laptop", "scopes": ["accounts:read"]}
+                        f"{base_url}/api/v1/tokens",
+                        headers=headers,
+                        json={"label": "laptop", "scopes": ["accounts:read"]},
                     )
                     delegated_token = await client.post(
-                        f"{base_url}/v1/tokens",
+                        f"{base_url}/api/v1/tokens",
                         headers=headers,
                         json={
                             "account_id": account_id,
@@ -237,17 +239,17 @@ async def test_management_server_serves_only_trusted_https(tmp_path) -> None:
                         },
                     )
                     token_id = delegated_token.json()["id"]
-                    own_tokens = await client.get(f"{base_url}/v1/tokens", headers=headers)
+                    own_tokens = await client.get(f"{base_url}/api/v1/tokens", headers=headers)
                     delegated_tokens = await client.get(
-                        f"{base_url}/v1/tokens?account_id={account_id}", headers=headers
+                        f"{base_url}/api/v1/tokens?account_id={account_id}", headers=headers
                     )
                     relabelled = await client.patch(
-                        f"{base_url}/v1/tokens/{token_id}", headers=headers, json={"label": "member-laptop"}
+                        f"{base_url}/api/v1/tokens/{token_id}", headers=headers, json={"label": "member-laptop"}
                     )
-                    revoked = await client.delete(f"{base_url}/v1/tokens/{token_id}", headers=headers)
-                    deleted = await client.delete(f"{base_url}/v1/accounts/{account_id}", headers=headers)
-                    closed = await client.post(f"{base_url}/v1/accounts/me/close", headers=headers)
-                    rejected = await client.post(f"{base_url}/v1/authenticate", headers=headers)
+                    revoked = await client.delete(f"{base_url}/api/v1/tokens/{token_id}", headers=headers)
+                    deleted = await client.delete(f"{base_url}/api/v1/accounts/{account_id}", headers=headers)
+                    closed = await client.post(f"{base_url}/api/v1/accounts/me/close", headers=headers)
+                    rejected = await client.post(f"{base_url}/api/v1/authenticate", headers=headers)
 
                 assert openapi.status_code == 200
                 assert authenticated.status_code == 200
@@ -270,7 +272,7 @@ async def test_management_server_serves_only_trusted_https(tmp_path) -> None:
                 assert rejected.status_code == 401
 
                 reader, writer = await asyncio.open_connection("127.0.0.1", port)
-                writer.write(b"GET /openapi.json HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                writer.write(b"GET /api/openapi.json HTTP/1.1\r\nHost: localhost\r\n\r\n")
                 await writer.drain()
                 plaintext_response = await reader.read(128)
                 writer.close()
@@ -290,9 +292,14 @@ async def test_valid_bearer_authenticates_for_guide_without_management_grants(ma
     transport = httpx.ASGITransport(app=application)
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
-        response = await client.post("/v1/authenticate", headers={"Authorization": f"Bearer {bearer}"})
+        response = await client.post("/api/v1/authenticate", headers={"Authorization": f"Bearer {bearer}"})
+        legacy = await client.post("/v1/authenticate", headers={"Authorization": f"Bearer {bearer}"})
+        rejected = await client.post("/v1/authenticate", headers={"Authorization": "Bearer invalid"})
 
-    assert response.status_code == 200
+    assert response.status_code == legacy.status_code == 200
+    assert legacy.json() == response.json()
+    assert legacy.is_redirect is False
+    assert rejected.status_code == 401
     assert response.json()["scopes"] == ["admin"]
 
 
@@ -305,20 +312,20 @@ async def test_token_lifecycle_returns_raw_value_once_and_hides_credential_mater
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         creation = await client.post(
-            "/v1/tokens",
+            "/api/v1/tokens",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"label": "laptop", "scopes": ["accounts:read"]},
         )
-        listed = await client.get("/v1/tokens", headers={"Authorization": f"Bearer {bearer}"})
+        listed = await client.get("/api/v1/tokens", headers={"Authorization": f"Bearer {bearer}"})
         token_id = creation.json()["id"]
         relabelled = await client.patch(
-            f"/v1/tokens/{token_id}",
+            f"/api/v1/tokens/{token_id}",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"label": "work-laptop"},
         )
-        revoked = await client.delete(f"/v1/tokens/{token_id}", headers={"Authorization": f"Bearer {bearer}"})
+        revoked = await client.delete(f"/api/v1/tokens/{token_id}", headers={"Authorization": f"Bearer {bearer}"})
         rejected_scope = await client.post(
-            "/v1/tokens",
+            "/api/v1/tokens",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"label": "forbidden", "scopes": ["tokens:manage"]},
         )
@@ -344,7 +351,7 @@ async def test_token_without_management_scope_cannot_create_an_account(managemen
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         response = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "member@example.com", "grants": [], "password": "initial password"},
         )
@@ -360,7 +367,7 @@ async def test_management_api_does_not_expose_remote_setup(management_database) 
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         response = await client.post(
-            "/v1/setup",
+            "/api/v1/setup",
             json={"email": "admin@example.com"},
         )
 
@@ -376,7 +383,7 @@ async def test_account_manager_can_create_an_account_with_an_initial_password(ma
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         response = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={
                 "email": "member@example.com",
@@ -386,17 +393,17 @@ async def test_account_manager_can_create_an_account_with_an_initial_password(ma
             },
         )
         missing_password = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "no-password@example.com", "grants": []},
         )
         empty_password = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "empty-password@example.com", "grants": [], "password": ""},
         )
         short_password = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "short-password@example.com", "grants": [], "password": "too short"},
         )
@@ -420,17 +427,17 @@ async def test_invalid_account_emails_are_rejected_as_client_errors(management_d
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         created = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "not-an-email", "grants": [], "password": "initial password"},
         )
         updated = await client.patch(
-            "/v1/accounts/me",
+            "/api/v1/accounts/me",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "not-an-email"},
         )
         duplicate = await client.patch(
-            "/v1/accounts/me",
+            "/api/v1/accounts/me",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "member@example.com"},
         )
@@ -451,7 +458,7 @@ async def test_invalid_account_grants_are_rejected_as_client_errors(management_d
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         created = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={
                 "email": "duplicate@example.com",
@@ -460,7 +467,7 @@ async def test_invalid_account_grants_are_rejected_as_client_errors(management_d
             },
         )
         updated = await client.patch(
-            f"/v1/accounts/{target.id}",
+            f"/api/v1/accounts/{target.id}",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"grants": ["accounts:read", "accounts:read"]},
         )
@@ -478,7 +485,7 @@ async def test_account_creation_reports_an_expiry_timezone_requirement(managemen
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         response = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={
                 "email": "member@example.com",
@@ -501,7 +508,7 @@ async def test_failed_initial_password_persistence_does_not_create_an_account(ma
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         response = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "member@example.com", "grants": [], "password": "initial password"},
         )
@@ -522,17 +529,17 @@ async def test_account_can_update_its_profile_and_close_itself(management_databa
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         updated = await client.patch(
-            "/v1/accounts/me",
+            "/api/v1/accounts/me",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"full_name": "Ada Lovelace"},
         )
         password = await client.post(
-            "/v1/accounts/me/password",
+            "/api/v1/accounts/me/password",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"current_password": INITIAL_TEST_CREDENTIAL, "password": REPLACEMENT_TEST_CREDENTIAL},
         )
-        closed = await client.post("/v1/accounts/me/close", headers={"Authorization": f"Bearer {bearer}"})
-        rejected = await client.post("/v1/authenticate", headers={"Authorization": f"Bearer {bearer}"})
+        closed = await client.post("/api/v1/accounts/me/close", headers={"Authorization": f"Bearer {bearer}"})
+        rejected = await client.post("/api/v1/authenticate", headers={"Authorization": f"Bearer {bearer}"})
 
     assert updated.status_code == 200
     assert updated.json()["full_name"] == "Ada Lovelace"
@@ -551,9 +558,9 @@ async def test_account_can_read_itself_by_email_without_account_read_grant(manag
     headers = {"Authorization": f"Bearer {bearer}"}
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
-        own = await client.get("/v1/accounts?email=admin@example.com", headers=headers)
-        other = await client.get("/v1/accounts?email=member@example.com", headers=headers)
-        listing = await client.get("/v1/accounts", headers=headers)
+        own = await client.get("/api/v1/accounts?email=admin@example.com", headers=headers)
+        other = await client.get("/api/v1/accounts?email=member@example.com", headers=headers)
+        listing = await client.get("/api/v1/accounts", headers=headers)
 
     assert own.status_code == 200
     assert own.json()["email"] == "admin@example.com"
@@ -571,12 +578,12 @@ async def test_password_routes_reject_passwords_shorter_than_twelve_characters(m
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         own = await client.post(
-            "/v1/accounts/me/password",
+            "/api/v1/accounts/me/password",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"password": "too short"},
         )
         reset = await client.post(
-            f"/v1/accounts/{target.id}/password",
+            f"/api/v1/accounts/{target.id}/password",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"password": "too short"},
         )
@@ -601,19 +608,19 @@ async def test_account_manager_can_read_update_reset_and_delete_accounts(managem
     transport = httpx.ASGITransport(app=application)
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
-        listed = await client.get("/v1/accounts", headers={"Authorization": f"Bearer {bearer}"})
-        read = await client.get(f"/v1/accounts/{target.id}", headers={"Authorization": f"Bearer {bearer}"})
+        listed = await client.get("/api/v1/accounts", headers={"Authorization": f"Bearer {bearer}"})
+        read = await client.get(f"/api/v1/accounts/{target.id}", headers={"Authorization": f"Bearer {bearer}"})
         updated = await client.patch(
-            f"/v1/accounts/{target.id}",
+            f"/api/v1/accounts/{target.id}",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"grants": ["tokens:manage"], "reactivate": True},
         )
         reset = await client.post(
-            f"/v1/accounts/{target.id}/password",
+            f"/api/v1/accounts/{target.id}/password",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"password": "new password"},
         )
-        deleted = await client.delete(f"/v1/accounts/{target.id}", headers={"Authorization": f"Bearer {bearer}"})
+        deleted = await client.delete(f"/api/v1/accounts/{target.id}", headers={"Authorization": f"Bearer {bearer}"})
 
     assert listed.status_code == 200
     assert read.status_code == 200
@@ -636,16 +643,19 @@ async def test_account_manager_can_target_an_account_by_email(management_databas
     application = create_management_application(cast(AccountStore, BootstrapStore()))
     transport = httpx.ASGITransport(app=application)
     headers = {"Authorization": f"Bearer {bearer}"}
+    replacement_password = uuid4().hex
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
-        read = await client.get("/v1/accounts?email=member@example.com", headers=headers)
+        read = await client.get("/api/v1/accounts?email=member@example.com", headers=headers)
         updated = await client.patch(
-            "/v1/accounts?email=member@example.com", headers=headers, json={"grants": ["tokens:manage"]}
+            "/api/v1/accounts?email=member@example.com", headers=headers, json={"grants": ["tokens:manage"]}
         )
         reset = await client.post(
-            "/v1/accounts/password?email=member@example.com", headers=headers, json={"password": "new password"}
+            "/api/v1/accounts/password?email=member@example.com",
+            headers=headers,
+            json={"password": replacement_password},
         )
-        deleted = await client.delete("/v1/accounts?email=member@example.com", headers=headers)
+        deleted = await client.delete("/api/v1/accounts?email=member@example.com", headers=headers)
 
     assert read.status_code == 200
     assert updated.json()["grants"] == ["tokens:manage"]
@@ -667,12 +677,12 @@ async def test_account_manager_can_atomically_apply_grant_deltas(management_data
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         updated = await client.patch(
-            f"/v1/accounts/{target.id}",
+            f"/api/v1/accounts/{target.id}",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"add_grants": ["accounts:manage"], "remove_grants": ["accounts:read"]},
         )
         ambiguous = await client.patch(
-            f"/v1/accounts/{target.id}",
+            f"/api/v1/accounts/{target.id}",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"grants": [], "add_grants": ["accounts:read"]},
         )
@@ -694,19 +704,19 @@ async def test_token_manager_can_issue_and_revoke_another_accounts_token(managem
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         issued = await client.post(
-            "/v1/tokens",
+            "/api/v1/tokens",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"account_email": "member@example.com", "label": "member", "scopes": ["accounts:read"]},
         )
         token_id = issued.json()["id"]
         listed = await client.get(
-            "/v1/tokens?account_email=member@example.com", headers={"Authorization": f"Bearer {bearer}"}
+            "/api/v1/tokens?account_email=member@example.com", headers={"Authorization": f"Bearer {bearer}"}
         )
         ambiguous = await client.get(
-            f"/v1/tokens?account_id={target.id}&account_email=member@example.com",
+            f"/api/v1/tokens?account_id={target.id}&account_email=member@example.com",
             headers={"Authorization": f"Bearer {bearer}"},
         )
-        revoked = await client.delete(f"/v1/tokens/{token_id}", headers={"Authorization": f"Bearer {bearer}"})
+        revoked = await client.delete(f"/api/v1/tokens/{token_id}", headers={"Authorization": f"Bearer {bearer}"})
 
     assert issued.status_code == 201
     assert listed.status_code == 200
@@ -725,15 +735,15 @@ async def test_explicit_token_selectors_require_management_before_account_lookup
     headers = {"Authorization": f"Bearer {bearer}"}
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
-        listed_existing = await client.get("/v1/tokens?account_email=member@example.com", headers=headers)
-        listed_missing = await client.get("/v1/tokens?account_email=missing@example.com", headers=headers)
+        listed_existing = await client.get("/api/v1/tokens?account_email=member@example.com", headers=headers)
+        listed_missing = await client.get("/api/v1/tokens?account_email=missing@example.com", headers=headers)
         created_existing = await client.post(
-            "/v1/tokens",
+            "/api/v1/tokens",
             headers=headers,
             json={"account_email": "member@example.com", "label": "member", "scopes": []},
         )
         created_missing = await client.post(
-            "/v1/tokens",
+            "/api/v1/tokens",
             headers=headers,
             json={"account_email": "missing@example.com", "label": "member", "scopes": []},
         )
@@ -751,7 +761,7 @@ async def test_token_listing_rejects_an_unknown_authorised_uuid_selector(managem
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         response = await client.get(
-            f"/v1/tokens?account_id={uuid4()}",
+            f"/api/v1/tokens?account_id={uuid4()}",
             headers={"Authorization": f"Bearer {bearer}"},
         )
 
@@ -774,12 +784,12 @@ async def test_token_creation_distinguishes_missing_and_inactive_uuid_targets(ma
 
     async with httpx.AsyncClient(transport=transport, base_url="https://auth-guide.test") as client:
         missing = await client.post(
-            "/v1/tokens",
+            "/api/v1/tokens",
             headers=headers,
             json={"account_id": str(uuid4()), "label": "missing", "scopes": []},
         )
         inactive_response = await client.post(
-            "/v1/tokens",
+            "/api/v1/tokens",
             headers=headers,
             json={"account_id": str(inactive.id), "label": "inactive", "scopes": []},
         )
@@ -811,7 +821,7 @@ async def test_account_api_verification_at_creation_and_later_grant_change(tmp_p
                 transport=httpx.ASGITransport(app=create_management_application(store)), base_url="https://example.test"
             ) as client:
                 administrator = await client.post(
-                    "/v1/accounts",
+                    "/api/v1/accounts",
                     headers=headers,
                     json={
                         "email": "new-admin@example.com",
@@ -820,7 +830,7 @@ async def test_account_api_verification_at_creation_and_later_grant_change(tmp_p
                     },
                 )
                 member = await client.post(
-                    "/v1/accounts",
+                    "/api/v1/accounts",
                     headers=headers,
                     json={"email": "member@example.com", "password": test_password, "grants": []},
                 )
@@ -828,7 +838,7 @@ async def test_account_api_verification_at_creation_and_later_grant_change(tmp_p
                 assert member.status_code == 201 and member.json()["email_verified"] is False
                 member_id = member.json()["id"]
                 promoted = await client.patch(
-                    f"/v1/accounts/{member_id}", headers=headers, json={"add_grants": ["guide:admin"]}
+                    f"/api/v1/accounts/{member_id}", headers=headers, json={"add_grants": ["guide:admin"]}
                 )
                 assert promoted.status_code == 200 and promoted.json()["email_verified"] is False
                 assert "guide:admin" in promoted.json()["grants"]
@@ -852,14 +862,14 @@ async def test_administrator_account_creation_does_not_send_verification(managem
             self.messages.append((message, recipients))
 
     delivery = Delivery()
-    service = EmailVerificationService(delivery, "https://auth-guide.test/v1/email-verification/confirm")
+    service = EmailVerificationService(delivery, "https://auth-guide.test/rest/v1/email-verification/confirm")
     bearer = await create_authenticated_bearer(Grant.ACCOUNTS_MANAGE)
     app = create_management_application(
         cast(AccountStore, BootstrapStore()), verification_service=service, login_url="https://auth-guide.test/login"
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://auth-guide.test") as client:
         response = await client.post(
-            "/v1/accounts",
+            "/api/v1/accounts",
             headers={"Authorization": f"Bearer {bearer}"},
             json={"email": "member@example.com", "grants": [], "password": str(uuid4())},
         )

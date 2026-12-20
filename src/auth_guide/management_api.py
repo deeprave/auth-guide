@@ -7,10 +7,12 @@ from typing import Annotated, Self
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, Security, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response, Security, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from tortoise.exceptions import DoesNotExist, IntegrityError
@@ -32,6 +34,13 @@ from auth_guide.accounts.verification import EmailVerificationService, InactiveV
 from auth_guide.background_email import BackgroundEmail
 from auth_guide.email_delivery import EmailDeliveryError
 from auth_guide.email_templates import EmailRenderer
+from auth_guide.endpoint_paths import (
+    DEFAULT_API_PREFIX,
+    DEFAULT_API_VERSION,
+    DEFAULT_BROWSER_PREFIX,
+    LEGACY_GUIDE_AUTHENTICATION,
+    EndpointPaths,
+)
 from auth_guide.tls import LocalCertificateAuthority
 
 
@@ -225,6 +234,10 @@ def create_management_application(
     reset_url: str | None = None,
     signup_enabled: bool = False,
     signup_dictionary: set[str] | frozenset[str] | None = None,
+    *,
+    api_prefix: str = DEFAULT_API_PREFIX,
+    browser_prefix: str = DEFAULT_BROWSER_PREFIX,
+    api_version: str = DEFAULT_API_VERSION,
 ) -> FastAPI:
     """Create the provider's versioned management API application."""
     application = FastAPI(
@@ -232,17 +245,22 @@ def create_management_application(
         version="0.1.0",
         docs_url=None,
         redoc_url=None,
+        openapi_url=None,
     )
+
+    paths = EndpointPaths(api_prefix, browser_prefix, api_version)
+    provider_router = APIRouter(prefix=paths.api)
+    browser_router = APIRouter(prefix=paths.browser)
 
     @application.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> Response:
-        if request.url.path == "/v1/password-recovery/complete":
+        if request.url.path == f"{paths.api}/password-recovery/complete":
             return JSONResponse(status_code=422, content={"detail": "Invalid recovery request"})
-        if request.url.path.startswith("/v1/accounts/") and request.url.path.endswith("/password"):
+        if request.url.path.startswith(f"{paths.api}/accounts/") and request.url.path.endswith("/password"):
             return JSONResponse(status_code=422, content={"detail": "Invalid password request"})
-        if request.url.path == "/v1/sessions/login":
+        if request.url.path == f"{paths.api}/sessions/login":
             return JSONResponse(status_code=422, content={"detail": "Invalid login request"})
-        if request.url.path == "/v1/sessions/refresh":
+        if request.url.path == f"{paths.api}/sessions/refresh":
             errors = exc.errors()
             if any(error["loc"] == ("body", "refresh_token") and error["type"] == "string_type" for error in errors):
                 return JSONResponse(status_code=401, content={"detail": "Session is invalid"})
@@ -279,7 +297,7 @@ def create_management_application(
         dispatcher.submit(notify_password_change(account))
         return AccountResponse.model_validate(account)
 
-    @application.get("/v1/email-verification/confirm")
+    @browser_router.get("/email-verification/confirm")
     async def confirm_email(request: Request) -> Response:
         if verification_service is None or login_url is None:
             raise HTTPException(status_code=503, detail="Email verification is unavailable")
@@ -298,7 +316,7 @@ def create_management_application(
         )
         return response
 
-    @application.get("/v1/password-recovery/confirm")
+    @browser_router.get("/password-recovery/confirm")
     async def hand_off_recovery_code(request: Request) -> Response:
         if reset_url is None:
             raise HTTPException(status_code=503, detail="Password recovery is unavailable")
@@ -359,7 +377,8 @@ def create_management_application(
         """Require account-management authority for a privileged mutation."""
         return await require_account_grant(Grant.ACCOUNTS_MANAGE, principal)
 
-    @application.post("/v1/authenticate", response_model=GuideAuthenticationResponse)
+    @application.post(LEGACY_GUIDE_AUTHENTICATION, response_model=GuideAuthenticationResponse)
+    @provider_router.post("/authenticate", response_model=GuideAuthenticationResponse)
     async def authenticate_for_guide(
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
     ) -> GuideAuthenticationResponse:
@@ -367,7 +386,7 @@ def create_management_application(
         scopes = ["admin"] if principal.account.has_grant(Grant.GUIDE_ADMIN) else []
         return GuideAuthenticationResponse(account_id=principal.account.id, scopes=scopes)
 
-    @application.post("/v1/password-recovery", status_code=202)
+    @provider_router.post("/password-recovery", status_code=202)
     async def request_password_recovery(request: PasswordRecoveryRequest) -> dict:
         order = verification_service.reserve_request() if verification_service is not None else None
         try:
@@ -386,7 +405,7 @@ def create_management_application(
                 logging.getLogger(__name__).warning("Password recovery message could not be delivered")
         return {"status": "accepted"}
 
-    @application.post("/v1/password-recovery/complete")
+    @provider_router.post("/password-recovery/complete")
     async def complete_password_recovery(
         request: PasswordRecoveryCompletion, store: Annotated[AccountStore, Depends(require_store)]
     ) -> dict:
@@ -396,7 +415,7 @@ def create_management_application(
         dispatcher.submit(notify_password_change(account))
         return {"status": "password_changed"}
 
-    @application.post("/v1/sessions/login")
+    @provider_router.post("/sessions/login")
     async def password_login(
         request: PasswordLoginRequest, response: Response, store: Annotated[AccountStore, Depends(require_store)]
     ) -> dict:
@@ -452,7 +471,7 @@ def create_management_application(
             "must_change_password": account.must_change_password,
         }
 
-    @application.get("/v1/sessions/me")
+    @provider_router.get("/sessions/me")
     async def inspect_session(
         credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],
     ) -> dict:
@@ -471,7 +490,7 @@ def create_management_application(
             "refresh_expires_at": session.refresh_expires_at,
         }
 
-    @application.post("/v1/sessions/refresh")
+    @provider_router.post("/sessions/refresh")
     async def refresh_session(request: SessionRefreshRequest, response: Response) -> dict:
         result = await sessions.refresh(request.refresh_token)
         if result is None:
@@ -485,7 +504,7 @@ def create_management_application(
             "refresh_expires_at": result.refresh_expires_at,
         }
 
-    @application.delete("/v1/sessions/me", status_code=204)
+    @provider_router.delete("/sessions/me", status_code=204)
     async def logout_session(
         credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],
     ) -> Response:
@@ -499,14 +518,14 @@ def create_management_application(
         await sessions.revoke(session)
         return Response(status_code=204)
 
-    @application.get("/v1/accounts/me", response_model=AccountResponse)
+    @provider_router.get("/accounts/me", response_model=AccountResponse)
     async def read_own_account(
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
     ) -> AccountRecord:
         """Return the caller's complete account record."""
         return principal.account
 
-    @application.patch("/v1/accounts/me", response_model=AccountResponse)
+    @provider_router.patch("/accounts/me", response_model=AccountResponse)
     async def update_own_account(
         update: AccountSelfUpdate,
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
@@ -531,7 +550,7 @@ def create_management_application(
             ) from error
         return account
 
-    @application.post("/v1/accounts/me/password", response_model=AccountResponse)
+    @provider_router.post("/accounts/me/password", response_model=AccountResponse)
     async def replace_own_password(
         update: SelfPasswordUpdate,
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
@@ -548,7 +567,7 @@ def create_management_application(
             raise HTTPException(status_code=401, detail="Password is invalid")
         return await password_change_response(principal.account)
 
-    @application.post("/v1/accounts/me/close", response_model=AccountResponse)
+    @provider_router.post("/accounts/me/close", response_model=AccountResponse)
     async def close_own_account(
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
     ) -> AccountRecord:
@@ -628,7 +647,7 @@ def create_management_application(
                     ) from error
             return account
 
-    @application.get("/v1/accounts", response_model=list[AccountResponse] | AccountResponse)
+    @provider_router.get("/accounts", response_model=list[AccountResponse] | AccountResponse)
     async def list_accounts(
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
         email: Annotated[str | None, Query()] = None,
@@ -648,7 +667,7 @@ def create_management_application(
         await require_account_grant(Grant.ACCOUNTS_READ, principal)
         return await AccountRecord.including_inactive().order_by("email_comparison")
 
-    @application.patch("/v1/accounts", response_model=AccountResponse)
+    @provider_router.patch("/accounts", response_model=AccountResponse)
     async def manage_account_by_email(
         update: AccountManagementUpdate,
         email: Annotated[str, Query()],
@@ -657,7 +676,7 @@ def create_management_application(
         """Apply privileged account changes using an email selector."""
         return await update_managed_account(update, email=email)
 
-    @application.post("/v1/accounts/password", response_model=AccountResponse)
+    @provider_router.post("/accounts/password", response_model=AccountResponse)
     async def reset_account_password_by_email(
         update: PasswordUpdate,
         email: Annotated[str, Query()],
@@ -674,7 +693,7 @@ def create_management_application(
         )
         return await password_change_response(account)
 
-    @application.delete("/v1/accounts", status_code=status.HTTP_204_NO_CONTENT)
+    @provider_router.delete("/accounts", status_code=status.HTTP_204_NO_CONTENT)
     async def delete_account_by_email(
         email: Annotated[str, Query()],
         _: Annotated[AuthenticatedPrincipal, Depends(require_accounts_manage)],
@@ -682,7 +701,7 @@ def create_management_application(
         """Permanently delete an account using an email selector."""
         await (await resolve_account_by_email(email)).delete()
 
-    @application.post("/v1/accounts/signup", status_code=202)
+    @provider_router.post("/accounts/signup", status_code=202)
     async def public_signup(request: Request) -> dict:
         """Create an unprivileged account and hand off email verification."""
         if not signup_enabled:
@@ -717,7 +736,7 @@ def create_management_application(
             logging.getLogger(__name__).warning("Verification email could not be handed off")
         return {"status": "verification_requested"}
 
-    @application.get("/v1/accounts/{account_id}", response_model=AccountResponse)
+    @provider_router.get("/accounts/{account_id}", response_model=AccountResponse)
     async def read_account(
         account_id: UUID,
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
@@ -731,7 +750,7 @@ def create_management_application(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account does not exist")
         return account
 
-    @application.post("/v1/accounts", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
+    @provider_router.post("/accounts", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
     async def create_account(
         request: AccountCreationRequest,
         _: Annotated[AuthenticatedPrincipal, Depends(require_accounts_manage)],
@@ -756,7 +775,7 @@ def create_management_application(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Account email already exists") from error
         return account
 
-    @application.patch("/v1/accounts/{account_id}", response_model=AccountResponse)
+    @provider_router.patch("/accounts/{account_id}", response_model=AccountResponse)
     async def manage_account(
         account_id: UUID,
         update: AccountManagementUpdate,
@@ -765,7 +784,7 @@ def create_management_application(
         """Mutate grants or reactivate another account without editing its profile."""
         return await update_managed_account(update, account_id=account_id)
 
-    @application.post("/v1/accounts/{account_id}/password", response_model=AccountResponse)
+    @provider_router.post("/accounts/{account_id}/password", response_model=AccountResponse)
     async def reset_account_password(
         account_id: UUID,
         update: PasswordUpdate,
@@ -784,7 +803,7 @@ def create_management_application(
         )
         return await password_change_response(account)
 
-    @application.delete("/v1/accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT)
+    @provider_router.delete("/accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def delete_account(
         account_id: UUID,
         _: Annotated[AuthenticatedPrincipal, Depends(require_accounts_manage)],
@@ -795,7 +814,7 @@ def create_management_application(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Account does not exist")
         await account.delete()
 
-    @application.get("/v1/tokens", response_model=list[TokenResponse])
+    @provider_router.get("/tokens", response_model=list[TokenResponse])
     async def list_tokens(
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
         account_id: Annotated[UUID | None, Query()] = None,
@@ -820,7 +839,7 @@ def create_management_application(
         )
         return [token_response(token) for token in tokens]
 
-    @application.post("/v1/tokens", response_model=TokenCreationResponse, status_code=status.HTTP_201_CREATED)
+    @provider_router.post("/tokens", response_model=TokenCreationResponse, status_code=status.HTTP_201_CREATED)
     async def create_token(
         request: TokenCreationRequest,
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
@@ -855,7 +874,7 @@ def create_management_application(
         )
         return TokenCreationResponse(**token_response(token).model_dump(), token=issued_token.raw_value)
 
-    @application.patch("/v1/tokens/{token_id}", response_model=TokenResponse)
+    @provider_router.patch("/tokens/{token_id}", response_model=TokenResponse)
     async def relabel_token(
         token_id: UUID,
         update: TokenLabelUpdate,
@@ -871,7 +890,7 @@ def create_management_application(
         await token.save(update_fields=["label"])
         return token_response(token)
 
-    @application.delete("/v1/tokens/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
+    @provider_router.delete("/tokens/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
     async def revoke_token(
         token_id: UUID,
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
@@ -883,6 +902,28 @@ def create_management_application(
         if token.account.id != principal.account.id:
             await require_account_grant(Grant.TOKENS_MANAGE, principal)
         await token.delete()
+
+    application.include_router(provider_router)
+    application.include_router(browser_router)
+    legacy_routes = [
+        route
+        for route in application.routes
+        if isinstance(route, APIRoute) and route.path == LEGACY_GUIDE_AUTHENTICATION
+    ]
+
+    @application.get(f"{api_prefix.rstrip('/')}/openapi.json", include_in_schema=False)
+    async def provider_openapi() -> dict:
+        """Describe the provider operations and the fixed Guide compatibility route."""
+        return get_openapi(
+            title="auth-guide provider API",
+            version=application.version,
+            routes=[*provider_router.routes, *legacy_routes],
+        )
+
+    @application.get(f"{browser_prefix.rstrip('/')}/openapi.json", include_in_schema=False)
+    async def browser_openapi() -> dict:
+        """Describe the currently available browser-facing operations."""
+        return get_openapi(title="auth-guide browser API", version=application.version, routes=browser_router.routes)
 
     return application
 

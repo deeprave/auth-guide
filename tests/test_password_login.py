@@ -47,7 +47,7 @@ async def test_invalid_credentials_are_rejected_generically(database):
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         outcomes = [
-            await client.post("/v1/sessions/login", json={"email": email, "password": password})
+            await client.post("/api/v1/sessions/login", json={"email": email, "password": password})
             for email, password in [
                 ("active@example.com", WRONG_CREDENTIAL),
                 ("missing@example.com", TEST_CREDENTIAL),
@@ -75,7 +75,7 @@ async def test_valid_login_returns_session_and_password_change_flag(database, mu
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await client.post(
-            "/v1/sessions/login", json={"email": "active@example.com", "password": TEST_CREDENTIAL}
+            "/api/v1/sessions/login", json={"email": "active@example.com", "password": TEST_CREDENTIAL}
         )
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
@@ -84,9 +84,11 @@ async def test_valid_login_returns_session_and_password_change_flag(database, mu
         assert result["access_expires_at"] and result["refresh_expires_at"]
         token = await resolve_account_token(result["account_token"])
         assert token is not None and token.scopes == [Grant.ACCOUNTS_READ]
-        inspected = await client.get("/v1/sessions/me", headers={"Authorization": f"Bearer {result['access_token']}"})
+        inspected = await client.get(
+            "/api/v1/sessions/me", headers={"Authorization": f"Bearer {result['access_token']}"}
+        )
         assert inspected.status_code == 200
-        rotated = await client.post("/v1/sessions/refresh", json={"refresh_token": result["refresh_token"]})
+        rotated = await client.post("/api/v1/sessions/refresh", json={"refresh_token": result["refresh_token"]})
         assert rotated.status_code == 200
 
 
@@ -114,7 +116,7 @@ async def test_login_verifies_code_only_after_password_and_rejects_replay(databa
 
         async def login(email, password, code):
             return await client.post(
-                "/v1/sessions/login", json={"email": email, "password": password, "verification_code": code}
+                "/api/v1/sessions/login", json={"email": email, "password": password, "verification_code": code}
             )
 
         assert (await login(account.email, WRONG_CREDENTIAL, "code")).status_code == 401
@@ -146,7 +148,7 @@ async def test_expired_code_does_not_allow_login(database):
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await client.post(
-            "/v1/sessions/login",
+            "/api/v1/sessions/login",
             json={"email": account.email, "password": TEST_CREDENTIAL, "verification_code": "expired"},
         )
     assert response.status_code == 401
@@ -174,7 +176,7 @@ async def test_unverified_login_sends_replacement_only_after_valid_password(data
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
 
         async def login(password):
-            return await client.post("/v1/sessions/login", json={"email": account.email, "password": password})
+            return await client.post("/api/v1/sessions/login", json={"email": account.email, "password": password})
 
         assert (await login(WRONG_CREDENTIAL)).status_code == 401
         assert not delivery.messages
@@ -210,7 +212,9 @@ async def test_verification_delivery_failure_is_not_reported_as_sent(database):
     service = EmailVerificationService(FailedDelivery(), "https://example.com/verify")
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        response = await client.post("/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL})
+        response = await client.post(
+            "/api/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL}
+        )
     assert response.status_code == 202
     assert response.json() == {"status": "verification_requested"}
     await app.state.delivery_dispatcher.aclose()
@@ -237,7 +241,9 @@ async def test_email_changed_during_login_cannot_issue_session(database, monkeyp
     monkeypatch.setattr(service, "create", change_email_then_create)
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()), session_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        response = await client.post("/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL})
+        response = await client.post(
+            "/api/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL}
+        )
     assert response.status_code == 401
     assert await SessionRecord.all().count() == 0
 
@@ -247,7 +253,7 @@ async def test_invalid_request_never_echoes_password_or_code(database):
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await client.post(
-            "/v1/sessions/login",
+            "/api/v1/sessions/login",
             json={"email": 123, "password": ["secret-password"], "verification_code": ["secret-code"]},
         )
     assert response.status_code == 422
@@ -284,10 +290,10 @@ async def test_login_uses_real_account_password_verification(tmp_path):
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
                 bad = await client.post(
-                    "/v1/sessions/login", json={"email": account.email, "password": WRONG_CREDENTIAL}
+                    "/api/v1/sessions/login", json={"email": account.email, "password": WRONG_CREDENTIAL}
                 )
                 good = await client.post(
-                    "/v1/sessions/login", json={"email": account.email, "password": STORE_CREDENTIAL}
+                    "/api/v1/sessions/login", json={"email": account.email, "password": STORE_CREDENTIAL}
                 )
             assert bad.status_code == 401
             assert good.status_code == 200
@@ -321,7 +327,9 @@ async def test_account_expiring_before_issue_does_not_generate_link(database, mo
     monkeypatch.setattr(service, "prepare_issue", expire_then_issue)
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        response = await client.post("/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL})
+        response = await client.post(
+            "/api/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL}
+        )
     assert response.status_code == 401
     assert not delivery.messages
     assert await EmailVerificationRecord.all().count() == 0
@@ -378,7 +386,7 @@ async def test_account_deleted_during_login_returns_generic_failure(database, mo
         account_store=cast(AccountStore, PasswordStore()), verification_service=verification, session_service=sessions
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        response = await client.post("/v1/sessions/login", json=payload)
+        response = await client.post("/api/v1/sessions/login", json=payload)
     assert response.status_code == 401
     assert response.json() == {"detail": "Login is invalid"}
     assert await SessionRecord.all().count() == 0
@@ -399,19 +407,21 @@ async def test_self_service_change_requires_current_password_and_hides_invalid_i
     app = create_management_application(account_store=cast(AccountStore, ChangeStore()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         headers = {"Authorization": f"Bearer {token.raw_value}"}
-        missing = await client.post("/v1/accounts/me/password", headers=headers, json={"password": STORE_CREDENTIAL})
+        missing = await client.post(
+            "/api/v1/accounts/me/password", headers=headers, json={"password": STORE_CREDENTIAL}
+        )
         wrong = await client.post(
-            "/v1/accounts/me/password",
+            "/api/v1/accounts/me/password",
             headers=headers,
             json={"password": STORE_CREDENTIAL, "current_password": WRONG_CREDENTIAL},
         )
         bad = await client.post(
-            "/v1/accounts/me/password",
+            "/api/v1/accounts/me/password",
             headers=headers,
             json={"password": SHORT_CREDENTIAL, "current_password": TEST_CREDENTIAL},
         )
         ok = await client.post(
-            "/v1/accounts/me/password",
+            "/api/v1/accounts/me/password",
             headers=headers,
             json={"password": STORE_CREDENTIAL, "current_password": TEST_CREDENTIAL},
         )
@@ -442,7 +452,7 @@ async def test_admin_reset_allows_own_account_without_current_password(database)
     app = create_management_application(account_store=cast(AccountStore, ResetStore()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         result = await client.post(
-            f"/v1/accounts/{account.id}/password",
+            f"/api/v1/accounts/{account.id}/password",
             headers={"Authorization": f"Bearer {token.raw_value}"},
             json={"password": STORE_CREDENTIAL},
         )
@@ -469,9 +479,9 @@ async def test_recovery_requests_hide_account_existence_and_delivery_failure(dat
     service = EmailVerificationService(delivery, "https://example.com/verify", "https://example.com/recover")
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        known = await client.post("/v1/password-recovery", json={"email": "member@example.com"})
-        missing = await client.post("/v1/password-recovery", json={"email": "missing@example.com"})
-        invalid = await client.post("/v1/password-recovery", json={"email": "invalid"})
+        known = await client.post("/api/v1/password-recovery", json={"email": "member@example.com"})
+        missing = await client.post("/api/v1/password-recovery", json={"email": "missing@example.com"})
+        invalid = await client.post("/api/v1/password-recovery", json={"email": "invalid"})
     await app.state.delivery_dispatcher.aclose()
     assert delivery.calls == [["member@example.com"]]
     assert known.status_code == missing.status_code == invalid.status_code == 202
@@ -497,7 +507,7 @@ async def test_recovery_link_get_transfers_code_without_consuming(database):
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="https://example.com", follow_redirects=False
     ) as client:
-        response = await client.get("/v1/password-recovery/confirm", params={"nonce": "code"})
+        response = await client.get("/rest/v1/password-recovery/confirm", params={"nonce": "code"})
     assert response.status_code == 303
     assert response.headers["location"] == "https://example.com/reset"
     assert "recovery_code=code" in response.headers["set-cookie"]
@@ -517,11 +527,15 @@ async def test_recovery_completion_accepts_code_without_session_and_hides_secret
     await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
     app = create_management_application(account_store=cast(AccountStore, RecoveryStore()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        bad = await client.post("/v1/password-recovery/complete", json={"code": "bad", "password": STORE_CREDENTIAL})
-        invalid = await client.post(
-            "/v1/password-recovery/complete", json={"code": "private-code", "password": SHORT_CREDENTIAL}
+        bad = await client.post(
+            "/api/v1/password-recovery/complete", json={"code": "bad", "password": STORE_CREDENTIAL}
         )
-        ok = await client.post("/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL})
+        invalid = await client.post(
+            "/api/v1/password-recovery/complete", json={"code": "private-code", "password": SHORT_CREDENTIAL}
+        )
+        ok = await client.post(
+            "/api/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}
+        )
     assert bad.status_code == 401
     assert invalid.status_code == 422 and "private-code" not in invalid.text and "short" not in invalid.text
     assert ok.status_code == 200
@@ -553,7 +567,7 @@ async def test_recovery_reports_notification_outcome_without_undoing_password(da
     app = create_management_application(account_store=cast(AccountStore, RecoveryStore()), verification_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await client.post(
-            "/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}
+            "/api/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}
         )
     assert response.status_code == 200
     assert "notification" not in response.json()
@@ -598,7 +612,7 @@ async def test_password_change_routes_report_notification(kind, fail, database):
     app = create_management_application(
         account_store=cast(AccountStore, ChangeStore()), verification_service=EmailVerificationService(Delivery(), None)
     )
-    url = "/v1/accounts/me/password" if kind == "self" else f"/v1/accounts/{account.id}/password"
+    url = "/api/v1/accounts/me/password" if kind == "self" else f"/api/v1/accounts/{account.id}/password"
     payload = {"password": STORE_CREDENTIAL}
     if kind == "self":
         payload["current_password"] = TEST_CREDENTIAL
@@ -630,7 +644,7 @@ async def test_password_api_identifies_current_session_token(database):
     app = create_management_application(account_store=cast(AccountStore, ChangeStore()), session_service=sessions)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await client.post(
-            "/v1/accounts/me/password",
+            "/api/v1/accounts/me/password",
             headers={"Authorization": f"Bearer {issued.account_token}"},
             json={"current_password": TEST_CREDENTIAL, "password": STORE_CREDENTIAL},
         )
@@ -659,7 +673,7 @@ async def test_recovery_request_does_not_wait_for_smtp(database):
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await asyncio.wait_for(
-            client.post("/v1/password-recovery", json={"email": "member@example.com"}), 0.2
+            client.post("/api/v1/password-recovery", json={"email": "member@example.com"}), 0.2
         )
         assert response.status_code == 202
         await asyncio.wait_for(started.wait(), 1)
@@ -693,7 +707,7 @@ async def test_password_notification_does_not_delay_success(database):
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await asyncio.wait_for(
-            client.post("/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}), 0.2
+            client.post("/api/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}), 0.2
         )
         assert response.status_code == 200
         assert "notification" not in response.json()
@@ -729,9 +743,9 @@ async def test_later_verification_request_wins_over_delayed_recovery(database, m
     monkeypatch.setattr(service, "prepare_issue", delay_recovery)
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        recovery = asyncio.create_task(client.post("/v1/password-recovery", json={"email": account.email}))
+        recovery = asyncio.create_task(client.post("/api/v1/password-recovery", json={"email": account.email}))
         await asyncio.wait_for(started.wait(), 1)
-        login = await client.post("/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL})
+        login = await client.post("/api/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL})
         assert login.status_code == 202
         release.set()
         assert (await recovery).status_code == 202
@@ -760,7 +774,7 @@ async def test_verification_login_does_not_wait_for_smtp(database):
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await asyncio.wait_for(
-            client.post("/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL}), 0.2
+            client.post("/api/v1/sessions/login", json={"email": account.email, "password": TEST_CREDENTIAL}), 0.2
         )
         assert response.status_code == 202
         assert response.json() == {"status": "verification_requested"}
@@ -795,9 +809,9 @@ async def test_wrong_password_does_not_prevent_earlier_recovery_request(database
     monkeypatch.setattr(service, "prepare_issue", delay_recovery)
     app = create_management_application(account_store=cast(AccountStore, PasswordStore()), verification_service=service)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        recovery = asyncio.create_task(client.post("/v1/password-recovery", json={"email": account.email}))
+        recovery = asyncio.create_task(client.post("/api/v1/password-recovery", json={"email": account.email}))
         await asyncio.wait_for(started.wait(), 1)
-        wrong = await client.post("/v1/sessions/login", json={"email": account.email, "password": WRONG_CREDENTIAL})
+        wrong = await client.post("/api/v1/sessions/login", json={"email": account.email, "password": WRONG_CREDENTIAL})
         assert wrong.status_code == 401
         release.set()
         assert (await recovery).status_code == 202

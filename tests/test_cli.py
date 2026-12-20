@@ -426,24 +426,24 @@ async def test_cli_reconfiguration_restores_uvicorn_logger_propagation(
     ("target", "expected"),
     [
         (
-            "/v1/accounts?email=john.smith%40hobnobs.com",
-            "/v1/accounts?email=j***h@h***s.com",
+            "/api/v1/accounts?email=john.smith%40hobnobs.com",
+            "/api/v1/accounts?email=j***h@h***s.com",
         ),
         (
-            "/v1/accounts?email=john%40hobnobs.com%0Aforged",
-            "/v1/accounts?email=[invalid]",
+            "/api/v1/accounts?email=john%40hobnobs.com%0Aforged",
+            "/api/v1/accounts?email=[invalid]",
         ),
         (
-            "/v1/accounts?account_id=123e4567e89b12d3a456426614174000",
-            "/v1/accounts?account_id=123e****************************4000",
+            "/api/v1/accounts?account_id=123e4567e89b12d3a456426614174000",
+            "/api/v1/accounts?account_id=123e****************************4000",
         ),
         (
-            "/v1/accounts/123e4567e89b12d3a456426614174000",
-            "/v1/accounts/123e****************************4000",
+            "/api/v1/accounts/123e4567e89b12d3a456426614174000",
+            "/api/v1/accounts/123e****************************4000",
         ),
         (
-            "/v1/accounts?account_id=not-a-uuid",
-            "/v1/accounts?account_id=[invalid]",
+            "/api/v1/accounts?account_id=not-a-uuid",
+            "/api/v1/accounts?account_id=[invalid]",
         ),
     ],
 )
@@ -467,7 +467,7 @@ async def test_uvicorn_access_records_use_provider_handlers_and_mask_selectors(
     configuration = provider_logging_configuration(log_file=log_file)
     account_id = "123e4567-e89b-12d3-a456-426614174000"
     email = "john.smith@hobnobs.com"
-    target = f"/v1/accounts/{account_id}?email={email}&account_id={account_id}&page=1"
+    target = f"/api/v1/accounts/{account_id}?email={email}&account_id={account_id}&page=1"
     try:
         configure_logging(configuration, cli_only=False, foreground=True)
         logging.getLogger("auth_guide").info("Provider server record")
@@ -484,14 +484,15 @@ async def test_uvicorn_access_records_use_provider_handlers_and_mask_selectors(
     assert email not in contents
     assert account_id not in contents
     assert (
-        f"GET /v1/accounts/{masked_uuid}?email=j***h@h***s.com&account_id={masked_uuid}&page=*** HTTP/1.1" in contents
+        f"GET /api/v1/accounts/{masked_uuid}?email=j***h@h***s.com&account_id={masked_uuid}&page=*** HTTP/1.1"
+        in contents
     )
-    assert contents.count("GET /v1/accounts/") == 3
+    assert contents.count("GET /api/v1/accounts/") == 3
     assert "spoofed@example.test" not in contents
-    assert '[invalid] - "GET /v1/accounts/' in contents
+    assert '[invalid] - "GET /api/v1/accounts/' in contents
     assert "INFO" not in console_output.getvalue()
     assert "• Provider server record" in console_output.getvalue()
-    assert "• GET /v1/accounts/" in console_output.getvalue()
+    assert "• GET /api/v1/accounts/" in console_output.getvalue()
 
 
 @pytest.mark.anyio
@@ -507,7 +508,7 @@ async def test_detached_uvicorn_access_records_bypass_console_and_redact_malform
         lambda **_kwargs: RichConsole(file=console_output, force_terminal=False, color_system=None, width=300),
     )
     configuration = provider_logging_configuration(log_file=log_file)
-    raw_target = "/v1/accounts?email=john.smith%40hobnobs.com&broken"
+    raw_target = "/api/v1/accounts?email=john.smith%40hobnobs.com&broken"
     try:
         configure_logging(configuration, cli_only=False, foreground=False)
         logging.getLogger("uvicorn.access").info(
@@ -786,13 +787,15 @@ def test_configured_redactor_applies_to_structurally_sanitised_access_targets(tm
     access_logger.addHandler(handler)
     try:
         configure_logging(resolve_configuration(configuration_file), cli_only=False, foreground=False)
-        access_logger.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5000", "GET", "/v1/secret-value?token=raw", "1.1", 200)
+        access_logger.info(
+            '%s - "%s %s HTTP/%s" %d', "127.0.0.1:5000", "GET", "/api/v1/secret-value?token=raw", "1.1", 200
+        )
     finally:
         access_logger.removeHandler(handler)
         configure_safe_console_logging()
 
     assert "secret-value" not in stream.getvalue()
-    assert 'client:5000 - "METHOD /v1/***?token=*** HTTP/2.0" 200' in stream.getvalue()
+    assert 'client:5000 - "METHOD /api/v1/***?token=*** HTTP/2.0" 200' in stream.getvalue()
 
 
 def test_trace_access_targets_bypass_configured_redaction(tmp_path) -> None:
@@ -813,7 +816,7 @@ def test_trace_access_targets_bypass_configured_redaction(tmp_path) -> None:
             '%s - "%s %s HTTP/%s" %d',
             "127.0.0.1:5000",
             "GET",
-            "/v1/secret-value?token=raw",
+            "/api/v1/secret-value?token=raw",
             "1.1",
             200,
         )
@@ -821,7 +824,7 @@ def test_trace_access_targets_bypass_configured_redaction(tmp_path) -> None:
         access_logger.removeHandler(handler)
         configure_safe_console_logging()
 
-    assert "/v1/secret-value?token=***" in stream.getvalue()
+    assert "/api/v1/secret-value?token=***" in stream.getvalue()
 
 
 def test_missing_configured_redactor_file_fails_logging_configuration(tmp_path) -> None:
@@ -946,7 +949,7 @@ def test_cli_allows_empty_privilege_lists(monkeypatch, tmp_path) -> None:
             "https://127.0.0.1:1",
             "agt_example",
             "POST",
-            "/v1/accounts",
+            "/api/v1/accounts",
         )
         requests.append(json_body)
         return {"id": "created"}
@@ -1233,3 +1236,54 @@ def test_password_command_sends_current_and_new_password(monkeypatch):
     assert requests == [{"current_password": old_credential, "password": new_credential}]
     assert "old password value" not in result.output
     assert "new password value" not in result.output
+
+
+def test_cli_uses_supplied_provider_prefix_and_version(monkeypatch, tmp_path):
+    from dataclasses import replace
+
+    from auth_guide.endpoint_paths import EndpointPaths
+
+    original_resolve = cli_module.resolve_configuration
+    monkeypatch.setattr(
+        cli_module,
+        "resolve_configuration",
+        lambda *args, **kwargs: replace(
+            original_resolve(*args, **kwargs), endpoint_paths=EndpointPaths("/provider", "/browser", "v9")
+        ),
+    )
+    calls = []
+    monkeypatch.setattr(cli_module, "_request", lambda address, token, method, path: calls.append((method, path)) or [])
+    monkeypatch.setenv("AUTH_GUIDE_TOKEN", "agt_test")
+    result = CliRunner().invoke(cli, ["account", "list"])
+    assert result.exit_code == 0, result.output
+    assert calls == [("GET", "/provider/v9/accounts")]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["account", "reactivate", "user@example.com"],
+        ["grant", "set", "user@example.com", "accounts:read"],
+        ["grant", "add", "user@example.com", "accounts:read"],
+        ["grant", "remove", "user@example.com", "accounts:read"],
+    ],
+)
+def test_account_update_commands_use_supplied_provider_route(monkeypatch, arguments):
+    from dataclasses import replace
+
+    from auth_guide.endpoint_paths import EndpointPaths
+
+    original_resolve = cli_module.resolve_configuration
+    monkeypatch.setattr(
+        cli_module,
+        "resolve_configuration",
+        lambda *args, **kwargs: replace(
+            original_resolve(*args, **kwargs), endpoint_paths=EndpointPaths("/provider", "/browser", "v9")
+        ),
+    )
+    calls = []
+    monkeypatch.setattr(cli_module, "_request", lambda address, token, method, path, body: calls.append(path) or {})
+    monkeypatch.setenv("AUTH_GUIDE_TOKEN", "agt_test")
+    result = CliRunner().invoke(cli, arguments)
+    assert result.exit_code == 0, repr(result.exception)
+    assert calls == ["/provider/v9/accounts?email=user%40example.com"]

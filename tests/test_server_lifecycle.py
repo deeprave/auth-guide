@@ -223,7 +223,7 @@ async def test_foreground_runtime_serves_https_rebuilds_and_cleans_up(tmp_path, 
             trusted_context = ssl.create_default_context(cadata=await authority.get_root_certificate())
     async with httpx.AsyncClient(verify=trusted_context) as client:
         response = await client.get(
-            f"https://127.0.0.1:{port}/v1/accounts?email={account.email}",
+            f"https://127.0.0.1:{port}/api/v1/accounts?email={account.email}",
             headers={"Authorization": f"Bearer {issued.raw_value}"},
         )
     assert response.status_code == 200
@@ -245,7 +245,7 @@ async def test_foreground_runtime_serves_https_rebuilds_and_cleans_up(tmp_path, 
 
     async with httpx.AsyncClient(verify=trusted_context) as client:
         response = await client.get(
-            f"https://127.0.0.1:{port}/v1/accounts/{account.id}",
+            f"https://127.0.0.1:{port}/api/v1/accounts/{account.id}",
             headers={"Authorization": f"Bearer {issued.raw_value}"},
         )
     assert response.status_code == 200
@@ -259,9 +259,9 @@ async def test_foreground_runtime_serves_https_rebuilds_and_cleans_up(tmp_path, 
     masked_account_id = f"{str(account.id)[:4]}{'*' * 28}{str(account.id)[-4:]}"
     assert account.email not in contents
     assert str(account.id) not in contents
-    assert f"GET /v1/accounts?email={masked_email} HTTP/1.1" in contents
-    assert f"GET /v1/accounts/{masked_account_id} HTTP/1.1" in contents
-    assert contents.count("GET /v1/accounts") == 2
+    assert f"GET /api/v1/accounts?email={masked_email} HTTP/1.1" in contents
+    assert f"GET /api/v1/accounts/{masked_account_id} HTTP/1.1" in contents
+    assert contents.count("GET /api/v1/accounts") == 2
     assert contents.count(f"Starting auth-guide {version('auth-guide')}.") == 1
     assert contents.count(f"auth-guide {version('auth-guide')} has shut down.") == 1
 
@@ -367,9 +367,9 @@ async def test_background_commands_manage_one_real_detached_runtime(tmp_path, mo
         assert first["state"] == "running"
 
         async with httpx.AsyncClient(verify=trusted_context) as client:
-            response = await client.get(f"https://127.0.0.1:{port}/openapi.json")
+            response = await client.get(f"https://127.0.0.1:{port}/api/openapi.json")
             authenticated = await client.post(
-                f"https://127.0.0.1:{port}/v1/authenticate",
+                f"https://127.0.0.1:{port}/api/v1/authenticate",
                 headers={"Authorization": f"Bearer {credentials.token}"},
             )
         assert response.status_code == 200
@@ -497,7 +497,7 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
         async with httpx.AsyncClient(verify=trusted_context, headers={"Connection": "close"}) as client:
             url = f"https://127.0.0.1:{port}"
             headers = {"Authorization": f"Bearer {issued.access_token}"}
-            assert (await client.get(f"{url}/v1/sessions/me", headers=headers)).status_code == 200
+            assert (await client.get(f"{url}/api/v1/sessions/me", headers=headers)).status_code == 200
             await write_configuration(300, 480)
             runtime._reload_requested.set()
             assert await asyncio.wait_for(stopped.get(), timeout=5) is first_service
@@ -512,8 +512,8 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
                 await asyncio.sleep(0.02)
             else:
                 pytest.fail("Server did not reload the session runtime")
-            assert (await client.get(f"{url}/v1/sessions/me", headers=headers)).status_code == 200
-            rotated = await client.post(f"{url}/v1/sessions/refresh", json={"refresh_token": issued.refresh_token})
+            assert (await client.get(f"{url}/api/v1/sessions/me", headers=headers)).status_code == 200
+            rotated = await client.post(f"{url}/api/v1/sessions/refresh", json={"refresh_token": issued.refresh_token})
             assert rotated.status_code == 200
             credentials = rotated.json()
             access_expiry = datetime.fromisoformat(credentials["access_expires_at"])

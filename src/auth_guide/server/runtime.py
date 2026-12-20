@@ -22,6 +22,7 @@ from auth_guide.accounts.verification import EmailVerificationService
 from auth_guide.certificate_operations import CertificateOperations
 from auth_guide.email_delivery import EmailDelivery, resolve_smtp_configuration
 from auth_guide.email_templates import EmailRenderer
+from auth_guide.endpoint_paths import EndpointPaths
 from auth_guide.management_api import create_management_application, create_management_server
 from auth_guide.secrets import PlatformSecretProvider, SecretProviderError
 from auth_guide.server.lifecycle import begin_runtime, end_runtime, mark_ready, paths_for
@@ -188,6 +189,7 @@ class ProviderServerRuntime:
                         cleanup_tasks.append(asyncio.create_task(verification.run_cleanup()))
                         signup_enabled = getattr(configuration, "signup_enabled", False)
                         signup_dictionary = await load_signup_dictionary() if signup_enabled else None
+                        route_paths = getattr(configuration, "endpoint_paths", EndpointPaths())
                         application = create_management_application(
                             store,
                             sessions,
@@ -196,6 +198,9 @@ class ProviderServerRuntime:
                             getattr(configuration, "reset_url", None),
                             signup_enabled=signup_enabled,
                             signup_dictionary=signup_dictionary,
+                            api_prefix=route_paths.api_prefix,
+                            browser_prefix=route_paths.browser_prefix,
+                            api_version=route_paths.version,
                         )
                         application.state.email_delivery = delivery
                         application.state.email_verification = verification
@@ -288,6 +293,7 @@ class ProviderServerRuntime:
             cli_log=self._settings.cli_log_override,
             storage_root=current.storage_root,
             namespace=current.namespace,
+            endpoint_paths=getattr(current, "endpoint_paths", EndpointPaths()),
         )
         self._settings = ServerSettings(
             refreshed,

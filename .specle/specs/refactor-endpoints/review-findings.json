@@ -1,0 +1,25 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797801173,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:9c18f5bb2c09a2084ece1e93cb18f605b6bd5229ce085cef0c30ca7b0ca25068",
+      "outcome": "approve"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797802406,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:ad42ce674d4077b603109d04acde62f7c4722559e3da7616b7e08af278fdcb1a",
+      "outcome": "approve",
+      "note": "Re-reviewed final generated test fixture after secret-scanner false positive."
+    }
+  ],
+  "items": []
+}
