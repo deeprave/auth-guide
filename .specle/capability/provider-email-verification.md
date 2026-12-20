@@ -6,7 +6,7 @@ Verify control of a provider account’s current email address.
 
 ## Requirement: Issue and consume verification links
 
-The provider exposes an asynchronous verification service that creates an account-bound nonce verifier with a 60-minute expiry and emails a configurable provider confirmation URL. Issuing a replacement always invalidates the previous nonce, even if replacement delivery is rejected or uncertain. Email delivery is handed off without waiting for SMTP; responses do not claim delivery and secrets do not appear in ordinary errors or logs. A trusted caller can atomically confirm a valid nonce only for the authenticated account and its associated current email, then consume the nonce; expired records are cleaned up automatically.
+The provider exposes an asynchronous verification service that creates an account-bound nonce verifier with a 60-minute expiry and emails a configurable provider confirmation URL whose hand-off path is `/rest/v1/email-verification/confirm`. Issuing a replacement always invalidates the previous nonce, even if replacement delivery is rejected or uncertain. Email delivery is handed off without waiting for SMTP; responses do not claim delivery and secrets do not appear in ordinary errors or logs. A trusted caller can atomically confirm a valid nonce only for the authenticated account and its associated current email, then consume the nonce; expired records are cleaned up automatically.
 
 ### Scenario: A replacement email fails
 

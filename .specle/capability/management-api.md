@@ -7,7 +7,7 @@ versioned HTTPS API rather than direct database access.
 
 ## Requirement: HTTPS-only management surface
 
-The provider SHALL expose account, self-service, password, token, and Guide-validation operations only over HTTPS at `/v1/accounts`, `/v1/accounts/me`, `/v1/tokens`, and `POST /v1/authenticate`.
+The provider SHALL expose account, self-service, password, token, and Guide-validation operations only over HTTPS under `/api/v1/...`, including `/api/v1/accounts`, `/api/v1/accounts/me`, `/api/v1/tokens` and `POST /api/v1/authenticate`. It SHALL retain `POST /v1/authenticate` as the sole legacy `/v1/...` compatibility operation.
 
 ### Scenario: Cleartext access is attempted
 - **WHEN** management traffic is sent without HTTPS
@@ -73,7 +73,7 @@ Existing email validation and normalisation rules remain in force.
 
 ## Requirement: Email verification link hand-off
 
-The provider SHALL expose a safe unauthenticated HTTPS GET that transfers the verification code in a short-lived, browser-readable secure cookie and redirects to the configured HTTPS login page on the same hostname without consuming the code or changing account state. HTTP login URLs, including localhost, SHALL be rejected. The redirect SHALL omit the code and account details and use no-store and no-referrer protections. Administrator account creation SHALL NOT automatically send verification mail.
+The provider SHALL expose a safe unauthenticated HTTPS GET at `/rest/v1/email-verification/confirm` that transfers the verification code in a short-lived, browser-readable secure cookie and redirects to the configured HTTPS login page on the same hostname without consuming the code or changing account state. HTTP login URLs, including localhost, SHALL be rejected. The redirect SHALL omit the code and account details and use no-store and no-referrer protections. Administrator account creation SHALL NOT automatically send verification mail.
 
 ### Scenario: An automated client follows the verification link
 - **WHEN** a client follows the verification GET without submitting a password login
@@ -81,7 +81,7 @@ The provider SHALL expose a safe unauthenticated HTTPS GET that transfers the ve
 
 ## Requirement: Password login
 
-The HTTPS management API SHALL accept account email and password at `POST /v1/sessions/login`. It SHALL authenticate an active account and verify its current email before internally creating a session. Successful login returns the session credentials, associated account token and advisory `must_change_password` Boolean without redirecting. Credential-bearing responses use no-store, and errors and logs do not expose passwords, verification codes or bearer credentials. Existing Guide authentication remains unchanged.
+The HTTPS management API SHALL accept account email and password at `POST /api/v1/sessions/login`. It SHALL authenticate an active account and verify its current email before internally creating a session. Successful login returns the session credentials, associated account token and advisory `must_change_password` Boolean without redirecting. Credential-bearing responses use no-store, and errors and logs do not expose passwords, verification codes or bearer credentials. Existing Guide authentication remains unchanged.
 
 ### Scenario: Password login succeeds
 - **WHEN** an active account supplies valid credentials and its email is verified or a supplied account-bound verification code is valid
@@ -97,7 +97,7 @@ The HTTPS management API SHALL accept account email and password at `POST /v1/se
 
 ## Requirement: Password recovery and change
 
-The management API SHALL require the current password for self-service changes, retain authorised administrator resets without the current password, and expose a public recovery request and completion operation. A recovery-link HTTPS GET SHALL transfer the code in a short-lived browser-readable secure cookie and redirect to the configured HTTPS reset location on the same hostname without consuming the code or changing the password. Recovery requests SHALL return a neutral outcome independent of account eligibility or SMTP delivery. Password-change responses SHALL omit SMTP outcomes, and validation errors SHALL protect secrets.
+The management API SHALL require the current password for self-service changes, retain authorised administrator resets without the current password, and expose a public recovery request and completion operation. A recovery-link HTTPS GET at `/rest/v1/password-recovery/confirm` SHALL transfer the code in a short-lived browser-readable secure cookie and redirect to the configured HTTPS reset location on the same hostname without consuming the code or changing the password. Recovery requests SHALL return a neutral outcome independent of account eligibility or SMTP delivery. Password-change responses SHALL omit SMTP outcomes, and validation errors SHALL protect secrets.
 
 ### Scenario: Recovery is requested
 - **WHEN** any caller requests recovery for an email address
@@ -114,3 +114,15 @@ The HTTPS management API SHALL offer public signup when enabled in provider conf
 ### Scenario: Public signup is rejected
 - **WHEN** signup input is invalid or the email is already registered
 - **THEN** the provider returns the same generic rejection without changing an existing account
+
+## Requirement: Separate API descriptions and composed routes
+
+The provider SHALL publish `/api/openapi.json` for provider operations, including the fixed `POST /v1/authenticate` compatibility operation, and `/rest/openapi.json` for browser hand-offs. Each description SHALL reflect its domain's registered operations and security requirements. Interactive documentation and the old `/openapi.json` endpoint remain unavailable. Routes, schema locations and path-sensitive handling SHALL be derived from supplied namespace prefixes and API version, except for the fixed compatibility operation.
+
+### Scenario: An old operation is requested
+- **WHEN** a caller requests a legacy `/v1/...` operation other than `POST /v1/authenticate`
+- **THEN** no compatibility alias serves it
+
+### Scenario: An API description is requested
+- **WHEN** a caller requests either domain's OpenAPI document
+- **THEN** its paths and security describe the operations available in that domain
