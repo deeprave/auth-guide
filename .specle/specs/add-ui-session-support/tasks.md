@@ -12,7 +12,7 @@ Each slice starts with observable-behaviour tests, followed by implementation. R
   - [ ] 3.1 Test active renewal, expired and revoked rejection, concurrent request/logout ordering and independently issued tokens (`tests/test_sessions.py`).
   - [ ] 3.2 Add transactional browser session resolution, extension and revocation (`src/auth_guide/accounts/sessions.py`, runtime configuration).
 - [ ] 4. Separate provider and browser API domains.
-  - [ ] 4.1 Test existing provider paths, browser pass-through of methods, payloads, responses and provider permission decisions, and separate schema contents (`tests/test_management_api.py`, new browser API tests).
+  - [ ] 4.1 Test forwarding browser `/rest/v1/...` paths to the corresponding existing `/api/v1/...` provider paths, including methods, payloads, responses, provider permission decisions and separate schema contents (`tests/test_management_api.py`, new browser API tests).
   - [ ] 4.2 Compose provider and browser applications and in-process async forwarding (`src/auth_guide/management_api.py`, browser API module, `src/auth_guide/server/runtime.py`).
 - [ ] 5. Establish browser login and CSRF.
   - [ ] 5.1 Test pre-login two-cookie binding, signature and expiry checks, CSRF rejection, same-origin policy, verification-required outcome, successful login and session secret isolation (new browser API and browser integration tests).

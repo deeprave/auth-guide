@@ -12,7 +12,7 @@
     "status": "pass"
   },
   "review": {
-    "status": "pass",
+    "status": "resolved",
     "findings": 0
   },
   "delivery": {
@@ -23,6 +23,6 @@
   },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797802440,
+  "updated_at": 1797806815,
   "revision_note": "Keep POST /v1/authenticate as the sole compatibility endpoint and compose routes from supplied prefixes and version."
 }

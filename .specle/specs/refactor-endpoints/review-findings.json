@@ -19,7 +19,68 @@
       "implementation_revision": "sha256:ad42ce674d4077b603109d04acde62f7c4722559e3da7616b7e08af278fdcb1a",
       "outcome": "approve",
       "note": "Re-reviewed final generated test fixture after secret-scanner false positive."
+    },
+    {
+      "id": "sourcery-pr61-561f0d3",
+      "system": "github",
+      "kind": "pull-request-review",
+      "url": "https://github.com/deeprave/auth-guide/pull/61#pullrequestreview-6432648051",
+      "revision": "561f0d3c18b6c675166d2346c060734326b3cb2f"
     }
   ],
-  "items": []
+  "items": [
+    {
+      "id": "SC-1",
+      "source_id": "sourcery-pr61-561f0d3",
+      "severity": "P3",
+      "description": "Queued browser-session specification describes obsolete provider paths.",
+      "evidence": [
+        ".specle/specs/add-ui-session-support/requirements.md:8",
+        ".specle/specs/add-ui-session-support/design.md:19",
+        ".specle/specs/add-ui-session-support/spec.md:11",
+        "https://github.com/deeprave/auth-guide/pull/61#discussion_r4995129935"
+      ],
+      "analysis": "The current refactor moves provider operations to /api/v1; the queued browser-session specification still describes /v1 as the current provider path. Its independence requirement remains valid.",
+      "recommendation": "Revise the queued browser-session specification and related design references to match the delivered provider paths without adding an implementation dependency.",
+      "state": "decided",
+      "decision": {
+        "outcome": "accepted",
+        "rationale": "The queued browser-session specification should reflect the provider routes introduced by this change while retaining independent implementation."
+      },
+      "route": {
+        "workflow": "revise",
+        "target": "add-ui-session-support",
+        "description": "Update stale provider path references and related design context without adding an implementation dependency."
+      },
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "planning",
+        "target": "add-ui-session-support"
+      },
+      "outcome": "Updated queued requirements, specification, design and routing task to use current provider paths; advisory estimate remains L and the change awaits activation."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "resolved",
+      "resolved_at": 1797806815,
+      "source_ids": [
+        "sourcery-pr61-561f0d3"
+      ],
+      "item_ids": [
+        "SC-1"
+      ],
+      "counts": {
+        "total": 1,
+        "accepted": 1,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 1,
+        "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
 }

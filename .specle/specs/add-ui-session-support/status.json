@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "distilled",
+  "status": "defined",
   "created_at": 1797739258,
   "activated_at": 1797739400,
   "progress": {
@@ -17,6 +17,6 @@
   "delivery": null,
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797756560,
-  "revision_note": "Move provider endpoint reorganisation into independent refactor-endpoints definition."
+  "updated_at": 1797806796,
+  "revision_note": "Correct browser forwarding examples to the existing /api/v1 provider namespace (SC-1); preserve independent scope."
 }
