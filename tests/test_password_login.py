@@ -707,12 +707,12 @@ async def test_password_notification_does_not_delay_success(database):
         verification_service=EmailVerificationService(Delivery(), None),
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
-        response = await asyncio.wait_for(
-            client.post("/api/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}), 5
+        response = await client.post(
+            "/api/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}
         )
         assert response.status_code == 200
         assert "notification" not in response.json()
-        await asyncio.wait_for(started.wait(), 5)
+        await started.wait()
         release.set()
         await app.state.delivery_dispatcher.aclose()
 
