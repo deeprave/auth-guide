@@ -1,8 +1,11 @@
 """Observable endpoint-domain and compatibility contracts."""
 
+from unittest.mock import MagicMock
+
 import httpx
 import pytest
 
+from auth_guide.accounts import AccountStore
 from auth_guide.management_api import create_management_application
 
 
@@ -72,7 +75,9 @@ async def test_supplied_prefixes_and_version_control_endpoint_routes() -> None:
 @pytest.mark.parametrize(("api_prefix", "version"), [("/api", "v1"), ("/provider", "v9")])
 async def test_invalid_credentials_are_redacted_for_composed_routes(api_prefix: str, version: str) -> None:
     """Changing routing inputs must not bypass sensitive validation handling."""
-    application = create_management_application(account_store=object(), api_prefix=api_prefix, api_version=version)
+    application = create_management_application(
+        account_store=MagicMock(spec=AccountStore), api_prefix=api_prefix, api_version=version
+    )
     marker = "sensitive-validation-marker"
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=application), base_url="https://example.test"
