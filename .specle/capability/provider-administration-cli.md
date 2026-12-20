@@ -8,7 +8,7 @@ provider once, then invokes the provider management API for management work.
 ## Requirement: Authenticated management client
 
 The CLI SHALL perform account, password, and grant operations solely through
-the authenticated HTTPS management API. First-administrator initialisation
+the authenticated HTTPS management API under `/api/v1/...`, using the supplied prefix and version. First-administrator initialisation
 and SMTP keyring management are explicit local operations.
 
 ### Scenario: Administrator creates an account
@@ -300,3 +300,11 @@ The optional TOML setting `email_template_dir` SHALL resolve relative to the sel
 ### Scenario: An override is changed
 - **WHEN** an operator edits an override and reloads the provider
 - **THEN** the next message loads and uses the refreshed asset
+
+## Requirement: Browser hand-off URL configuration
+
+Configured verification and recovery public URLs SHALL use `/rest/v1/email-verification/confirm` and `/rest/v1/password-recovery/confirm` respectively with the default route composition. The existing HTTPS, same-host and URL safety rules remain in force; alternate supplied browser prefixes and versions determine their corresponding paths.
+
+### Scenario: A public hand-off URL is configured
+- **WHEN** an operator supplies a URL with the appropriate composed path and it satisfies the existing URL rules
+- **THEN** configuration accepts it without rewriting the operator-supplied URL

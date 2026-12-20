@@ -75,3 +75,5 @@ _.request_password_recovery
 _.complete_password_recovery
 
 _.public_signup
+_.provider_openapi
+_.browser_openapi

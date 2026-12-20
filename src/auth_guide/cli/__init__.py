@@ -370,6 +370,7 @@ def _server_settings(context: click.Context, listen: str | None) -> ServerSettin
             listen=listen,
             storage_root=configuration.storage_root,
             namespace=configuration.namespace,
+            endpoint_paths=configuration.endpoint_paths,
             **overrides,
         )
     return ServerSettings(
@@ -707,7 +708,12 @@ def account() -> None:
 @click.pass_context
 def list_accounts(context: click.Context) -> None:
     """List accounts visible to the authenticated operator."""
-    result = _request(context.obj["address"], _operator_token(context), "GET", "/v1/accounts")
+    result = _request(
+        context.obj["address"],
+        _operator_token(context),
+        "GET",
+        f"{context.obj['configuration'].endpoint_paths.api}/accounts",
+    )
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -715,7 +721,12 @@ def list_accounts(context: click.Context) -> None:
 @click.pass_context
 def read_own_account(context: click.Context) -> None:
     """Show the authenticated account's complete non-secret record."""
-    result = _request(context.obj["address"], _operator_token(context), "GET", "/v1/accounts/me")
+    result = _request(
+        context.obj["address"],
+        _operator_token(context),
+        "GET",
+        f"{context.obj['configuration'].endpoint_paths.api}/accounts/me",
+    )
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -732,7 +743,13 @@ def update_own_account(context: click.Context, email: str | None, full_name: str
         body["email"] = email
     if full_name is not None:
         body["full_name"] = full_name
-    result = _request(context.obj["address"], _operator_token(context), "PATCH", "/v1/accounts/me", body)
+    result = _request(
+        context.obj["address"],
+        _operator_token(context),
+        "PATCH",
+        f"{context.obj['configuration'].endpoint_paths.api}/accounts/me",
+        body,
+    )
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -747,7 +764,7 @@ def replace_own_password(context: click.Context) -> None:
         context.obj["address"],
         token,
         "POST",
-        "/v1/accounts/me/password",
+        f"{context.obj['configuration'].endpoint_paths.api}/accounts/me/password",
         {"current_password": current_password, "password": password},
     )
     click.echo(json.dumps(result, indent=2, default=str))
@@ -757,7 +774,12 @@ def replace_own_password(context: click.Context) -> None:
 @click.pass_context
 def close_own_account(context: click.Context) -> None:
     """Make the authenticated account immediately inactive."""
-    result = _request(context.obj["address"], _operator_token(context), "POST", "/v1/accounts/me/close")
+    result = _request(
+        context.obj["address"],
+        _operator_token(context),
+        "POST",
+        f"{context.obj['configuration'].endpoint_paths.api}/accounts/me/close",
+    )
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -784,7 +806,9 @@ def create_account(
         body["full_name"] = full_name
     if expires_at is not None:
         body["expires_at"] = expires_at
-    result = _request(context.obj["address"], token, "POST", "/v1/accounts", body)
+    result = _request(
+        context.obj["address"], token, "POST", f"{context.obj['configuration'].endpoint_paths.api}/accounts", body
+    )
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -795,9 +819,9 @@ def delete_account(context: click.Context, account: str) -> None:
     """Permanently delete an account selected by UUID or email."""
     selector = _account_selector(account)
     if "account_id" in selector:
-        path = f"/v1/accounts/{selector['account_id']}"
+        path = f"{context.obj['configuration'].endpoint_paths.api}/accounts/{selector['account_id']}"
     else:
-        path = f"/v1/accounts?email={quote(str(selector['account_email']), safe='')}"
+        path = f"{context.obj['configuration'].endpoint_paths.api}/accounts?email={quote(str(selector['account_email']), safe='')}"
     _request(context.obj["address"], _operator_token(context), "DELETE", path)
     get_logger("auth_guide").info("Account deleted.")
 
@@ -809,9 +833,9 @@ def show_account(context: click.Context, account: str) -> None:
     """Show one account selected by UUID or email."""
     selector = _account_selector(account)
     path = (
-        f"/v1/accounts/{selector['account_id']}"
+        f"{context.obj['configuration'].endpoint_paths.api}/accounts/{selector['account_id']}"
         if "account_id" in selector
-        else f"/v1/accounts?email={quote(str(selector['account_email']), safe='')}"
+        else f"{context.obj['configuration'].endpoint_paths.api}/accounts?email={quote(str(selector['account_email']), safe='')}"
     )
     result = _request(context.obj["address"], _operator_token(context), "GET", path)
     click.echo(json.dumps(result, indent=2, default=str))
@@ -827,6 +851,7 @@ def reactivate_account(context: click.Context, account: str) -> None:
         _operator_token(context),
         account,
         {"reactivate": True},
+        api_base=context.obj["configuration"].endpoint_paths.api,
     )
     click.echo(json.dumps(result, indent=2, default=str))
 
@@ -840,9 +865,9 @@ def reset_account_password(context: click.Context, account: str) -> None:
     selector = _validated_account_selector(account)
     password = _prompt_password("New password")
     path = (
-        f"/v1/accounts/{selector['account_id']}/password"
+        f"{context.obj['configuration'].endpoint_paths.api}/accounts/{selector['account_id']}/password"
         if "account_id" in selector
-        else f"/v1/accounts/password?email={quote(str(selector['account_email']), safe='')}"
+        else f"{context.obj['configuration'].endpoint_paths.api}/accounts/password?email={quote(str(selector['account_email']), safe='')}"
     )
     result = _request(context.obj["address"], token, "POST", path, {"password": password})
     click.echo(json.dumps(result, indent=2, default=str))
@@ -860,9 +885,9 @@ def list_grants(context: click.Context, account: str) -> None:
     """List an account's effective grants."""
     selector = _account_selector(account)
     path = (
-        f"/v1/accounts/{selector['account_id']}"
+        f"{context.obj['configuration'].endpoint_paths.api}/accounts/{selector['account_id']}"
         if "account_id" in selector
-        else f"/v1/accounts?email={quote(str(selector['account_email']), safe='')}"
+        else f"{context.obj['configuration'].endpoint_paths.api}/accounts?email={quote(str(selector['account_email']), safe='')}"
     )
     result = _request(context.obj["address"], _operator_token(context), "GET", path)
     if not isinstance(result, dict):
@@ -870,23 +895,23 @@ def list_grants(context: click.Context, account: str) -> None:
     click.echo(json.dumps(result.get("grants", []), indent=2))
 
 
-def _replace_account(address: str, token: str, account: str, update: dict[str, object]) -> object:
+def _replace_account(address: str, token: str, account: str, update: dict[str, object], *, api_base: str) -> object:
     """Apply a privileged account update through its existing management route."""
     selector = _account_selector(account)
     if "account_id" in selector:
-        return _request(address, token, "PATCH", f"/v1/accounts/{selector['account_id']}", update)
+        return _request(address, token, "PATCH", f"{api_base}/accounts/{selector['account_id']}", update)
     return _request(
         address,
         token,
         "PATCH",
-        f"/v1/accounts?email={quote(str(selector['account_email']), safe='')}",
+        f"{api_base}/accounts?email={quote(str(selector['account_email']), safe='')}",
         update,
     )
 
 
-def _replace_grants(address: str, token: str, account: str, grants: list[str]) -> object:
+def _replace_grants(address: str, token: str, account: str, grants: list[str], *, api_base: str) -> object:
     """Replace one account's grant set through its existing management route."""
-    return _replace_account(address, token, account, {"grants": grants})
+    return _replace_account(address, token, account, {"grants": grants}, api_base=api_base)
 
 
 @grant.command("set")
@@ -898,14 +923,20 @@ def set_grants(context: click.Context, account: str, grants: tuple[str, ...], co
     """Replace an account's complete grant set; omitted grants clear it with --clear."""
     if not grants and not confirm_empty:
         _operational_failure("Clearing every grant requires --clear")
-    result = _replace_grants(context.obj["address"], _operator_token(context), account, list(grants))
+    result = _replace_grants(
+        context.obj["address"],
+        _operator_token(context),
+        account,
+        list(grants),
+        api_base=context.obj["configuration"].endpoint_paths.api,
+    )
     click.echo(json.dumps(result, indent=2, default=str))
 
 
-def _mutate_grants(address: str, token: str, account: str, grant: str, remove: bool) -> object:
+def _mutate_grants(address: str, token: str, account: str, grant: str, remove: bool, *, api_base: str) -> object:
     """Request an atomic provider-side addition or removal of one grant."""
     operation = "remove_grants" if remove else "add_grants"
-    return _replace_account(address, token, account, {operation: [grant]})
+    return _replace_account(address, token, account, {operation: [grant]}, api_base=api_base)
 
 
 @grant.command("add")
@@ -914,7 +945,14 @@ def _mutate_grants(address: str, token: str, account: str, grant: str, remove: b
 @click.pass_context
 def add_grant(context: click.Context, account: str, grant: str) -> None:
     """Add one grant without discarding the account's other grants."""
-    result = _mutate_grants(context.obj["address"], _operator_token(context), account, grant, False)
+    result = _mutate_grants(
+        context.obj["address"],
+        _operator_token(context),
+        account,
+        grant,
+        False,
+        api_base=context.obj["configuration"].endpoint_paths.api,
+    )
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -924,7 +962,14 @@ def add_grant(context: click.Context, account: str, grant: str) -> None:
 @click.pass_context
 def remove_grant(context: click.Context, account: str, grant: str) -> None:
     """Remove one grant without changing the account's other grants."""
-    result = _mutate_grants(context.obj["address"], _operator_token(context), account, grant, True)
+    result = _mutate_grants(
+        context.obj["address"],
+        _operator_token(context),
+        account,
+        grant,
+        True,
+        api_base=context.obj["configuration"].endpoint_paths.api,
+    )
     click.echo(json.dumps(result, indent=2, default=str))
 
 
@@ -945,7 +990,13 @@ def create_token(context: click.Context, label: str, scopes: tuple[str, ...], ac
     body: dict[str, object] = {"label": label, "scopes": list(scopes)}
     if account is not None:
         body.update(_account_selector(account))
-    result = _request(context.obj["address"], _operator_token(context), "POST", "/v1/tokens", body)
+    result = _request(
+        context.obj["address"],
+        _operator_token(context),
+        "POST",
+        f"{context.obj['configuration'].endpoint_paths.api}/tokens",
+        body,
+    )
     if not isinstance(result, dict) or not isinstance(result.get("token"), str):
         _operational_failure("Provider returned an invalid token response")
     metadata = {key: value for key, value in result.items() if key != "token"}
@@ -958,13 +1009,13 @@ def create_token(context: click.Context, label: str, scopes: tuple[str, ...], ac
 @click.pass_context
 def list_tokens(context: click.Context, account: str | None) -> None:
     """List the authenticated account's token metadata."""
-    path = "/v1/tokens"
+    path = f"{context.obj['configuration'].endpoint_paths.api}/tokens"
     if account is not None:
         selector = _account_selector(account)
         if "account_id" in selector:
-            path = f"/v1/tokens?account_id={selector['account_id']}"
+            path = f"{context.obj['configuration'].endpoint_paths.api}/tokens?account_id={selector['account_id']}"
         else:
-            path = f"/v1/tokens?account_email={quote(str(selector['account_email']), safe='')}"
+            path = f"{context.obj['configuration'].endpoint_paths.api}/tokens?account_email={quote(str(selector['account_email']), safe='')}"
     result = _request(context.obj["address"], _operator_token(context), "GET", path)
     click.echo(json.dumps(result, indent=2, default=str))
 
@@ -980,7 +1031,7 @@ def relabel_token(context: click.Context, token_id: str, label: str) -> None:
         context.obj["address"],
         _operator_token(context),
         "PATCH",
-        f"/v1/tokens/{token_record_id}",
+        f"{context.obj['configuration'].endpoint_paths.api}/tokens/{token_record_id}",
         {"label": label},
     )
     click.echo(json.dumps(result, indent=2, default=str))
@@ -992,5 +1043,10 @@ def relabel_token(context: click.Context, token_id: str, label: str) -> None:
 def revoke_token(context: click.Context, token_id: str) -> None:
     """Permanently revoke one token by its non-secret record identifier."""
     token_record_id = _token_record_id(token_id)
-    _request(context.obj["address"], _operator_token(context), "DELETE", f"/v1/tokens/{token_record_id}")
+    _request(
+        context.obj["address"],
+        _operator_token(context),
+        "DELETE",
+        f"{context.obj['configuration'].endpoint_paths.api}/tokens/{token_record_id}",
+    )
     get_logger("auth_guide").info("Token revoked.")

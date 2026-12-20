@@ -31,7 +31,7 @@ and clear after successful self-service replacement.
 
 ## Requirement: Authenticated password changes and recovery
 
-Self-service password changes SHALL require the current password. An authorised administrator SHALL be able to reset a password without the current password, including their own. A valid purpose-bound recovery code SHALL allow a password change without a session and verify the current email. Self-service and recovery SHALL clear the password-change flag; administrator resets SHALL set it. Each successful change SHALL hand off a security email without waiting for SMTP or returning a delivery outcome.
+Self-service password changes SHALL require the current password. An authorised administrator SHALL be able to reset a password without the current password, including their own. A valid purpose-bound recovery code SHALL allow a password change without a session and verify the current email. Recovery links use the `/rest/v1/password-recovery/confirm` hand-off. Self-service and recovery SHALL clear the password-change flag; administrator resets SHALL set it. Each successful change SHALL hand off a security email without waiting for SMTP or returning a delivery outcome.
 
 ### Scenario: Recovery code changes a password
 - **WHEN** an eligible account presents its current, unexpired and unused password-recovery code with a valid new password

@@ -59,7 +59,7 @@ async def test_issuance_sends_link_and_stores_only_its_verifier():
 
     account = await AccountRecord.create(id=uuid4(), email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
     delivery = Delivery()
-    service = EmailVerificationService(delivery, "https://example.com/v1/email-verification/confirm")
+    service = EmailVerificationService(delivery, "https://example.com/rest/v1/email-verification/confirm")
     before = datetime.now(timezone.utc)
     await service.issue(account)
     assert delivery.message.get_content_type() == "multipart/alternative"
@@ -172,13 +172,13 @@ async def test_verification_get_transfers_code_without_consuming_or_verifying():
         verifier=sha256(b"secret-nonce").hexdigest(),
         expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
     )
-    service = EmailVerificationService(None, "https://example.com/v1/email-verification/confirm")
+    service = EmailVerificationService(None, "https://example.com/rest/v1/email-verification/confirm")
     app = create_management_application(
         verification_service=service, login_url="https://example.com:3000/login?next=home"
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         for _ in range(2):
-            response = await client.get("/v1/email-verification/confirm", params={"nonce": "secret-nonce"})
+            response = await client.get("/rest/v1/email-verification/confirm", params={"nonce": "secret-nonce"})
             assert response.status_code == 303
             assert response.headers["location"] == "https://example.com:3000/login?next=home"
             assert response.headers["cache-control"] == "no-store"
@@ -198,12 +198,12 @@ async def test_verification_configuration_requires_matching_hosts(tmp_path):
 
     path = tmp_path / "config.toml"
     path.write_text(
-        'verification_public_url = "https://provider.example/v1/email-verification/confirm"\nlogin_url = "https://other.example/login"\n'
+        'verification_public_url = "https://provider.example/rest/v1/email-verification/confirm"\nlogin_url = "https://other.example/login"\n'
     )
     with pytest.raises(ValueError):
         resolve_configuration(path)
     path.write_text(
-        'verification_public_url = "https://provider.example/v1/email-verification/confirm"\nlogin_url = "https://provider.example:3000/login?next=home"\n'
+        'verification_public_url = "https://provider.example/rest/v1/email-verification/confirm"\nlogin_url = "https://provider.example:3000/login?next=home"\n'
     )
     config = resolve_configuration(path)
     assert config.login_url == "https://provider.example:3000/login?next=home"
@@ -275,7 +275,7 @@ async def test_replacement_during_delivery_invalidates_first_link():
 async def test_access_log_redacts_verification_nonce():
     from auth_guide.cli.logging import sanitise_access_target
 
-    assert "secret-nonce" not in sanitise_access_target("/v1/email-verification/confirm?nonce=secret-nonce")
+    assert "secret-nonce" not in sanitise_access_target("/rest/v1/email-verification/confirm?nonce=secret-nonce")
 
 
 @pytest.mark.anyio
@@ -285,7 +285,7 @@ async def test_verification_configuration_rejects_http_login_url(tmp_path, hostn
 
     path = tmp_path / "config.toml"
     path.write_text(
-        f'verification_public_url = "https://{hostname}/v1/email-verification/confirm"\n'
+        f'verification_public_url = "https://{hostname}/rest/v1/email-verification/confirm"\n'
         f'login_url = "http://{hostname}:3000/login"\n'
     )
     with pytest.raises(ValueError, match="Invalid verification or login URL"):

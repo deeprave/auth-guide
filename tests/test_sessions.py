@@ -198,26 +198,26 @@ async def test_session_http_inspection_refresh_and_logout():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
     ) as client:
-        inspected = await client.get("/v1/sessions/me", headers={"Authorization": f"Bearer {first.access_token}"})
+        inspected = await client.get("/api/v1/sessions/me", headers={"Authorization": f"Bearer {first.access_token}"})
         assert inspected.status_code == 200
         assert inspected.json()["account_id"] == str(account.id)
         assert (
-            await client.get("/v1/sessions/me", headers={"Authorization": f"Bearer {first.refresh_token}"})
+            await client.get("/api/v1/sessions/me", headers={"Authorization": f"Bearer {first.refresh_token}"})
         ).status_code == 401
-        rotated = await client.post("/v1/sessions/refresh", json={"refresh_token": first.refresh_token})
+        rotated = await client.post("/api/v1/sessions/refresh", json={"refresh_token": first.refresh_token})
         assert rotated.status_code == 200
         assert rotated.headers["cache-control"] == "no-store"
         second = rotated.json()
         assert (
-            await client.delete("/v1/sessions/me", headers={"Authorization": f"Bearer {second['access_token']}"})
+            await client.delete("/api/v1/sessions/me", headers={"Authorization": f"Bearer {second['access_token']}"})
         ).status_code == 204
         assert (
-            await client.post("/v1/sessions/refresh", json={"refresh_token": second["refresh_token"]})
+            await client.post("/api/v1/sessions/refresh", json={"refresh_token": second["refresh_token"]})
         ).status_code == 401
         assert (
-            await client.get("/v1/accounts/me", headers={"Authorization": f"Bearer {second['account_token']}"})
+            await client.get("/api/v1/accounts/me", headers={"Authorization": f"Bearer {second['account_token']}"})
         ).status_code == 401
-        assert (await client.post("/v1/sessions")).status_code in (404, 405)
+        assert (await client.post("/api/v1/sessions")).status_code in (404, 405)
 
 
 @pytest.mark.anyio
@@ -290,19 +290,19 @@ async def test_session_permissions_follow_current_account_grants():
         transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
     ) as client:
         headers = {"Authorization": f"Bearer {issued.access_token}"}
-        response = await client.get("/v1/sessions/me", headers=headers)
+        response = await client.get("/api/v1/sessions/me", headers=headers)
         assert set(response.json()["grants"]) == {Grant.ACCOUNTS_READ, Grant.ACCOUNTS_MANAGE}
         account.grants = []
         await account.save(update_fields=["grants"])
-        response = await client.get("/v1/sessions/me", headers=headers)
+        response = await client.get("/api/v1/sessions/me", headers=headers)
         assert response.json()["grants"] == []
-        denied = await client.get("/v1/accounts", headers={"Authorization": f"Bearer {issued.account_token}"})
+        denied = await client.get("/api/v1/accounts", headers={"Authorization": f"Bearer {issued.account_token}"})
         assert denied.status_code == 403
         account.grants = [Grant.ACCOUNTS_READ]
         await account.save(update_fields=["grants"])
-        response = await client.get("/v1/sessions/me", headers=headers)
+        response = await client.get("/api/v1/sessions/me", headers=headers)
         assert response.json()["grants"] == [Grant.ACCOUNTS_READ]
-        allowed = await client.get("/v1/accounts", headers={"Authorization": f"Bearer {issued.account_token}"})
+        allowed = await client.get("/api/v1/accounts", headers={"Authorization": f"Bearer {issued.account_token}"})
         assert allowed.status_code == 200
         assert [item["id"] for item in allowed.json()] == [str(account.id)]
         rotated = await SessionService().refresh(issued.refresh_token)
@@ -371,17 +371,17 @@ async def test_invalid_refresh_request_does_not_echo_credentials():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
     ) as client:
-        response = await client.post("/v1/sessions/refresh", json={"refresh_token": [secret]})
+        response = await client.post("/api/v1/sessions/refresh", json={"refresh_token": [secret]})
         assert response.status_code == 401
         assert response.json() == {"detail": "Session is invalid"}
         assert secret not in response.text
-        combined = await client.post("/v1/sessions/refresh", json={"refresh_token": [secret], "extra": True})
+        combined = await client.post("/api/v1/sessions/refresh", json={"refresh_token": [secret], "extra": True})
         assert combined.status_code == 401
         assert combined.json() == {"detail": "Session is invalid"}
         assert secret not in combined.text
-        missing = await client.post("/v1/sessions/refresh", json={})
+        missing = await client.post("/api/v1/sessions/refresh", json={})
         assert missing.status_code == 422
-        extra = await client.post("/v1/sessions/refresh", json={"refresh_token": "agr_value", "extra": True})
+        extra = await client.post("/api/v1/sessions/refresh", json={"refresh_token": "agr_value", "extra": True})
         assert extra.status_code == 422
 
 
@@ -439,7 +439,7 @@ async def test_token_listing_uses_current_grants_for_session_tokens_only():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
     ) as client:
-        response = await client.get("/v1/tokens", headers={"Authorization": f"Bearer {issued.account_token}"})
+        response = await client.get("/api/v1/tokens", headers={"Authorization": f"Bearer {issued.account_token}"})
     assert response.status_code == 200
     tokens = {token["label"]: token["scopes"] for token in response.json()}
     assert tokens["session"] == [Grant.TOKENS_MANAGE]
@@ -463,11 +463,11 @@ async def test_account_api_exposes_verification_but_does_not_accept_it():
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
     ) as client:
-        response = await client.get("/v1/accounts/me", headers=headers)
+        response = await client.get("/api/v1/accounts/me", headers=headers)
         assert response.status_code == 200 and response.json()["email_verified"] is True
-        rejected = await client.patch("/v1/accounts/me", headers=headers, json={"email_verified": False})
+        rejected = await client.patch("/api/v1/accounts/me", headers=headers, json={"email_verified": False})
         assert rejected.status_code == 422
-        updated = await client.patch("/v1/accounts/me", headers=headers, json={"email": "new@example.com"})
+        updated = await client.patch("/api/v1/accounts/me", headers=headers, json={"email": "new@example.com"})
         assert updated.status_code == 200 and updated.json()["email_verified"] is False
 
 

@@ -22,11 +22,11 @@ def test_management_client_returns_a_response_without_an_event_loop(monkeypatch)
             return None
 
         def request(self, method: str, path: str, **_: object) -> httpx.Response:
-            assert (method, path) == ("GET", "/v1/accounts")
+            assert (method, path) == ("GET", "/api/v1/accounts")
             return httpx.Response(200, json={"accounts": []})
 
     monkeypatch.setattr(client_module.httpx, "Client", StubClient)
 
     client = ManagementAPIClient(ManagementClientConfiguration("https://provider.example"))
 
-    assert client.request("GET", "/v1/accounts") == {"accounts": []}
+    assert client.request("GET", "/api/v1/accounts") == {"accounts": []}

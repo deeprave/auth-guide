@@ -49,15 +49,15 @@ Rules should be added for observed log messages and accompanied by a regression 
 
 The provider creates sessions internally after password login; it does not expose an unauthenticated operation that creates a session without verifying credentials. Access and refresh lifetimes are configured in the provider TOML as positive integer `session_access_seconds` and `session_refresh_seconds`, defaulting to 86400 (24 hours) and 129600 (36 hours).
 
-Public signup is disabled by default. Set `signup_enabled = true` in the provider TOML to enable `POST /v1/accounts/signup`; configure SMTP and the existing verification and login URLs as well. Submit an email, a password and an optional `full_name`. Signup passwords require at least 12 characters, uppercase and lowercase letters, a digit and one of `!@#$%^&*()_-+=;:’"<>,.?/\`. A bundled dictionary rejects whole words after digits and punctuation are removed. Names may be empty or use alphabetic characters, spaces, apostrophes, hyphens and periods. Privileged administrator password operations retain their existing policy.
+Public signup is disabled by default. Set `signup_enabled = true` in the provider TOML to enable `POST /api/v1/accounts/signup`; configure SMTP and the existing verification and login URLs as well. Submit an email, a password and an optional `full_name`. Signup passwords require at least 12 characters, uppercase and lowercase letters, a digit and one of `!@#$%^&*()_-+=;:’"<>,.?/\`. A bundled dictionary rejects whole words after digits and punctuation are removed. Names may be empty or use alphabetic characters, spaces, apostrophes, hyphens and periods. Privileged administrator password operations retain their existing policy.
 
 Invalid input and duplicate addresses receive the same generic rejection. An accepted signup creates an unverified account without grants or a session and returns `verification_requested`; verification email is handed off without waiting for delivery. If the email does not arrive, a valid login attempt requests a replacement link. Disabled signup returns 403.
 
-Submit `{"email": "user@example.com", "password": "..."}` to `POST /v1/sessions/login`. If a verification link was followed, the UI can also submit its `verification_code` cookie value as `verification_code`; the password is verified before the one-time code is consumed. A successful response contains `access_token`, `refresh_token`, `account_token`, `access_expires_at`, `refresh_expires_at` and `must_change_password`. The UI handles the password-change flag; the provider does not restrict access based on it. Unknown or inactive accounts, incorrect passwords and invalid verification codes receive a generic 401.
+Submit `{"email": "user@example.com", "password": "..."}` to `POST /api/v1/sessions/login`. If a verification link was followed, the UI can also submit its `verification_code` cookie value as `verification_code`; the password is verified before the one-time code is consumed. A successful response contains `access_token`, `refresh_token`, `account_token`, `access_expires_at`, `refresh_expires_at` and `must_change_password`. The UI handles the password-change flag; the provider does not restrict access based on it. Unknown or inactive accounts, incorrect passwords and invalid verification codes receive a generic 401.
 
 When the email is unverified and no code is supplied, correct credentials trigger a new verification email. A 202 response with `{"status": "verification_requested"}` indicates that verification was requested; it does not assert email delivery and no session is created. A replacement invalidates the previous link, and email delivery is handed off without waiting for SMTP.
 
-A session includes a session access token, refresh token and session-specific account token. Use the account token as the bearer for management API calls. Use the session access token as the bearer for `GET /v1/sessions/me` and `DELETE /v1/sessions/me`; submit the refresh token as `{"refresh_token": "..."}` to `POST /v1/sessions/refresh`. Refresh returns replacement credentials and revokes the previous session-specific account token. Reusing a consumed refresh token revokes the entire session, so clients must coordinate refresh attempts and sign in again after a failed or repeated refresh. Responses containing credentials use `Cache-Control: no-store`.
+A session includes a session access token, refresh token and session-specific account token. Use the account token as the bearer for management API calls. Use the session access token as the bearer for `GET /api/v1/sessions/me` and `DELETE /api/v1/sessions/me`; submit the refresh token as `{"refresh_token": "..."}` to `POST /api/v1/sessions/refresh`. Refresh returns replacement credentials and revokes the previous session-specific account token. Reusing a consumed refresh token revokes the entire session, so clients must coordinate refresh attempts and sign in again after a failed or repeated refresh. Responses containing credentials use `Cache-Control: no-store`.
 
 Expired session records are cleaned up automatically; validity is checked on every request regardless of cleanup timing. User-generated account tokens retain their independent lifecycle. Never put credentials in URLs or logs.
 
@@ -65,15 +65,15 @@ The signup, login, session and recovery operations are:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `POST` | `/v1/accounts/signup` | Create an unverified account when public signup is enabled |
-| `POST` | `/v1/sessions/login` | Authenticate a password and create a session after email verification |
-| `GET` | `/v1/sessions/me` | Inspect the current session and receive pending notifications |
-| `POST` | `/v1/sessions/refresh` | Rotate session credentials |
-| `DELETE` | `/v1/sessions/me` | Revoke the current session |
-| `GET` | `/v1/email-verification/confirm` | Hand off a verification link to the login UI |
-| `POST` | `/v1/password-recovery` | Request password recovery |
-| `GET` | `/v1/password-recovery/confirm` | Hand off a recovery link to the reset UI |
-| `POST` | `/v1/password-recovery/complete` | Set a new password using a recovery code |
+| `POST` | `/api/v1/accounts/signup` | Create an unverified account when public signup is enabled |
+| `POST` | `/api/v1/sessions/login` | Authenticate a password and create a session after email verification |
+| `GET` | `/api/v1/sessions/me` | Inspect the current session and receive pending notifications |
+| `POST` | `/api/v1/sessions/refresh` | Rotate session credentials |
+| `DELETE` | `/api/v1/sessions/me` | Revoke the current session |
+| `GET` | `/rest/v1/email-verification/confirm` | Hand off a verification link to the login UI |
+| `POST` | `/api/v1/password-recovery` | Request password recovery |
+| `GET` | `/rest/v1/password-recovery/confirm` | Hand off a recovery link to the reset UI |
+| `POST` | `/api/v1/password-recovery/complete` | Set a new password using a recovery code |
 
 ## Running the local provider
 
@@ -117,13 +117,13 @@ The Guide authentication decision and account and token management operations re
 
 Responses use JSON unless otherwise stated. UUID values are strings; timestamps are ISO 8601 strings. An `Account` response contains `id`, `email`, `email_verified`, `grants`, `created_at`, `expires_at`, `full_name`, and `must_change_password`. A `Token` response contains `id`, `account_id`, `label`, `scopes`, and `created_at`. Successful deletion returns `204 No Content`.
 
-`GET /openapi.json` does not require bearer authentication and returns the machine-readable OpenAPI description of the authentication and management endpoints. Interactive API documentation is disabled.
+`GET /api/openapi.json` describes the provider API and `GET /rest/openapi.json` describes the browser-facing hand-offs. Neither requires bearer authentication; interactive documentation is disabled. The provider operations previously under `/v1/` now use `/api/v1/`, and browser hand-offs use `/rest/v1/`. The sole legacy route is `POST /v1/authenticate`, retained for mcp-guide.
 
 ### Guide authentication decision
 
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
-| `POST` | `/v1/authenticate` | No body | `200` `{"account_id": "UUID", "scopes": ["admin"]}`; `scopes` is empty for a non-administrator. |
+| `POST` | `/api/v1/authenticate` | No body | `200` `{"account_id": "UUID", "scopes": ["admin"]}`; `scopes` is empty for a non-administrator. |
 
 ### Management API
 
@@ -133,23 +133,23 @@ Account responses include `email_verified` for the current address. New accounts
 
 | Method | Path | Request parameters or JSON body | Response |
 | --- | --- | --- | --- |
-| `GET` | `/v1/accounts/me` | None | `200` `Account` |
-| `PATCH` | `/v1/accounts/me` | JSON: optional `email`, `full_name` | `200` `Account` |
-| `POST` | `/v1/accounts/me/password` | JSON: `current_password`, `password` (minimum 12 characters) | `200` `Account` |
-| `POST` | `/v1/accounts/me/close` | None | `200` `Account` with an immediate expiry |
-| `GET` | `/v1/accounts` | Optional query: `email` | `200` `Account[]`, or one `Account` when `email` is supplied |
-| `POST` | `/v1/accounts` | JSON: `email`, `password`, `grants`; optional `full_name`, timezone-aware `expires_at` | `201` `Account` |
-| `GET` | `/v1/accounts/{account_id}` | Path: `account_id` | `200` `Account` |
-| `PATCH` | `/v1/accounts/{account_id}` | Path: `account_id`; JSON: one complete `grants` list or `add_grants`/`remove_grants`, optional `reactivate` | `200` `Account` |
-| `DELETE` | `/v1/accounts/{account_id}` | Path: `account_id` | `204` |
-| `PATCH` | `/v1/accounts?email={email}` | Query: `email`; JSON: as for the UUID-targeted `PATCH` | `200` `Account` |
-| `POST` | `/v1/accounts/password?email={email}` | Query: `email`; JSON: `password` (minimum 12 characters) | `200` `Account` |
-| `DELETE` | `/v1/accounts?email={email}` | Query: `email` | `204` |
-| `POST` | `/v1/accounts/{account_id}/password` | Path: `account_id`; JSON: `password` (minimum 12 characters) | `200` `Account` |
-| `GET` | `/v1/tokens` | Optional query: exactly one of `account_id`, `account_email` | `200` `Token[]` |
-| `POST` | `/v1/tokens` | JSON: `label`, `scopes`; optional exactly one of `account_id`, `account_email` | `201` `Token` plus once-only `token` bearer string |
-| `PATCH` | `/v1/tokens/{token_id}` | Path: `token_id`; JSON: `label` | `200` `Token` |
-| `DELETE` | `/v1/tokens/{token_id}` | Path: `token_id` | `204` |
+| `GET` | `/api/v1/accounts/me` | None | `200` `Account` |
+| `PATCH` | `/api/v1/accounts/me` | JSON: optional `email`, `full_name` | `200` `Account` |
+| `POST` | `/api/v1/accounts/me/password` | JSON: `current_password`, `password` (minimum 12 characters) | `200` `Account` |
+| `POST` | `/api/v1/accounts/me/close` | None | `200` `Account` with an immediate expiry |
+| `GET` | `/api/v1/accounts` | Optional query: `email` | `200` `Account[]`, or one `Account` when `email` is supplied |
+| `POST` | `/api/v1/accounts` | JSON: `email`, `password`, `grants`; optional `full_name`, timezone-aware `expires_at` | `201` `Account` |
+| `GET` | `/api/v1/accounts/{account_id}` | Path: `account_id` | `200` `Account` |
+| `PATCH` | `/api/v1/accounts/{account_id}` | Path: `account_id`; JSON: one complete `grants` list or `add_grants`/`remove_grants`, optional `reactivate` | `200` `Account` |
+| `DELETE` | `/api/v1/accounts/{account_id}` | Path: `account_id` | `204` |
+| `PATCH` | `/api/v1/accounts?email={email}` | Query: `email`; JSON: as for the UUID-targeted `PATCH` | `200` `Account` |
+| `POST` | `/api/v1/accounts/password?email={email}` | Query: `email`; JSON: `password` (minimum 12 characters) | `200` `Account` |
+| `DELETE` | `/api/v1/accounts?email={email}` | Query: `email` | `204` |
+| `POST` | `/api/v1/accounts/{account_id}/password` | Path: `account_id`; JSON: `password` (minimum 12 characters) | `200` `Account` |
+| `GET` | `/api/v1/tokens` | Optional query: exactly one of `account_id`, `account_email` | `200` `Token[]` |
+| `POST` | `/api/v1/tokens` | JSON: `label`, `scopes`; optional exactly one of `account_id`, `account_email` | `201` `Token` plus once-only `token` bearer string |
+| `PATCH` | `/api/v1/tokens/{token_id}` | Path: `token_id`; JSON: `label` | `200` `Token` |
+| `DELETE` | `/api/v1/tokens/{token_id}` | Path: `token_id` | `204` |
 
 ## CLI reference
 
@@ -211,7 +211,7 @@ CSS is inlined locally without fetching remote resources. Default styling follow
 Configure SMTP and both locations in the provider TOML file, before the `[smtp]` section:
 
 ```toml
-verification_public_url = "https://auth.example.com/v1/email-verification/confirm"
+verification_public_url = "https://auth.example.com/rest/v1/email-verification/confirm"
 login_url = "https://auth.example.com:3000/login"
 ```
 
@@ -221,8 +221,8 @@ Following a link redirects to the configured login page with a five-minute, host
 
 ## Password recovery
 
-Configure `recovery_public_url` as an HTTPS URL on the provider at `/v1/password-recovery/confirm` and `reset_url` as an HTTPS UI reset location on the same hostname. `POST /v1/password-recovery` accepts an email and always returns the same neutral accepted response, including for an unknown account or failed delivery.
+Configure `recovery_public_url` as an HTTPS URL on the provider at `/rest/v1/password-recovery/confirm` and `reset_url` as an HTTPS UI reset location on the same hostname. `POST /api/v1/password-recovery` accepts an email and always returns the same neutral accepted response, including for an unknown account or failed delivery.
 
-A recovery link transfers its code in a short-lived secure `recovery_code` cookie and redirects to the configured UI without consuming the code. Submit `code` and a new `password` to `POST /v1/password-recovery/complete`. New codes are one-time, expire after 60 minutes, and share one per-account slot with email-verification codes; the most recent request invalidates the previous code. Successful recovery verifies the current email, changes the password and revokes sessions without creating a new session.
+A recovery link transfers its code in a short-lived secure `recovery_code` cookie and redirects to the configured UI without consuming the code. Submit `code` and a new `password` to `POST /api/v1/password-recovery/complete`. New codes are one-time, expire after 60 minutes, and share one per-account slot with email-verification codes; the most recent request invalidates the previous code. Successful recovery verifies the current email, changes the password and revokes sessions without creating a new session.
 
-Self-service changes require the current password; authorised administrator resets do not. Authenticated password changes preserve the current session when it belongs to the affected account, and revoke the account's other sessions. Recovery revokes all sessions. Independently issued account tokens remain valid. Security emails are handed off without waiting for delivery and failures are logged without secrets; API responses do not report email delivery status. A preserved session receives a `password_changed` notification through `GET /v1/sessions/me`; notifications are handed off once and do not carry into a future session.
+Self-service changes require the current password; authorised administrator resets do not. Authenticated password changes preserve the current session when it belongs to the affected account, and revoke the account's other sessions. Recovery revokes all sessions. Independently issued account tokens remain valid. Security emails are handed off without waiting for delivery and failures are logged without secrets; API responses do not report email delivery status. A preserved session receives a `password_changed` notification through `GET /api/v1/sessions/me`; notifications are handed off once and do not carry into a future session.
