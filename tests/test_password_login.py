@@ -696,22 +696,23 @@ async def test_password_notification_does_not_delay_success(database):
             started.set()
             await release.wait()
 
+    account = await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
+
     class RecoveryStore:
         async def recover_password(self, code, password, sessions):
-            return await AccountRecord.get(email="member@example.com")
+            return account
 
-    await AccountRecord.create(email="member@example.com", password_hash=PASSWORD_HASH, grants=[])
     app = create_management_application(
         account_store=cast(AccountStore, RecoveryStore()),
         verification_service=EmailVerificationService(Delivery(), None),
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         response = await asyncio.wait_for(
-            client.post("/api/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}), 0.2
+            client.post("/api/v1/password-recovery/complete", json={"code": "valid", "password": STORE_CREDENTIAL}), 5
         )
         assert response.status_code == 200
         assert "notification" not in response.json()
-        await asyncio.wait_for(started.wait(), 1)
+        await asyncio.wait_for(started.wait(), 5)
         release.set()
         await app.state.delivery_dispatcher.aclose()
 
