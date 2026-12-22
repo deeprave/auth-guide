@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "approved",
+  "status": "committed",
   "created_at": 1797739258,
   "activated_at": 1797739400,
   "progress": {
@@ -15,9 +15,14 @@
     "status": "resolved",
     "findings": 0
   },
-  "delivery": null,
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/62",
+    "head_branch": "feature/add-ui-session-support",
+    "target_branch": "main",
+    "commit": "34c89e83f933418a128f244dc64d541fffe24fe7"
+  },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1797855846,
+  "updated_at": 1797916338,
   "revision_note": "Use database time for browser session expiry checks and renewal."
 }
