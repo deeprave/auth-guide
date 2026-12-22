@@ -5,6 +5,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 
+from tortoise.transactions import in_transaction
+
+from auth_guide.accounts.database_time import browser_session_unexpired
 from auth_guide.accounts.models import AccountTokenRecord, SessionRecord
 
 
@@ -35,9 +38,19 @@ async def resolve_account_token(raw_value: str) -> AccountTokenRecord | None:
     if token is None or not token.account.is_active:
         return None
     if token.session_bound:
-        session = await SessionRecord.get_or_none(account_token_id=token.id, account_id=token.account.id, revoked=False)
-        if session is None or session.access_expires_at <= datetime.now(timezone.utc):
-            return None
+        async with in_transaction() as connection:
+            session = (
+                await SessionRecord.filter(account_token_id=token.id, account_id=token.account.id, revoked=False)
+                .using_db(connection)
+                .first()
+            )
+            if session is None:
+                return None
+            if session.browser_api_token is not None:
+                if not await browser_session_unexpired(connection, str(session.id)):
+                    return None
+            elif session.access_expires_at <= datetime.now(timezone.utc):
+                return None
         token.scopes = list(token.account.grants)
     return token
 

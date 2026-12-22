@@ -1,0 +1,222 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797812953,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:9bb29c9474243c8cfe960175b702a2ece08d8b777b267b760b472d69baea3401",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "review-agent-1",
+      "system": "local",
+      "kind": "review-agent",
+      "reviewed_at": 1797815056,
+      "review_phase": "post-approval",
+      "implementation_revision": "sha256:d5ad7f135de146f643a7df3301b131200ceb511412aefd281ca9fc683d00480e",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797816434,
+      "review_phase": "accepted-finding-follow-up",
+      "implementation_revision": "sha256:8dfac66def4280dbbf2acdc69c952bbf4962de91833902668d066f5076f92e91",
+      "outcome": "approve"
+    },
+    {
+      "id": "user-database-time-1",
+      "system": "user",
+      "kind": "design-direction",
+      "reviewed_at": 1797827987,
+      "review_phase": "post-approval",
+      "implementation_revision": "sha256:a3f3bc21b22794a17ca2d225c92874d7b88040a405b642e29cc996a42edb9b3c"
+    },
+    {
+      "id": "independent-review-database-time",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797855846,
+      "review_phase": "database-time-follow-up",
+      "implementation_revision": "sha256:eeecdb45807f76626290a7de91c8d37a80de343e05695c1c745a914e5a16c0ce",
+      "outcome": "approve"
+    }
+  ],
+  "items": [
+    {
+      "id": "IR-1",
+      "source_id": "independent-review-1",
+      "severity": "P3",
+      "description": "Pre-login CSRF expiry cannot reliably trigger the documented retry response because the browser may discard both binding and CSRF cookies at the token deadline.",
+      "evidence": [
+        "src/auth_guide/management_api.py:915",
+        "src/auth_guide/management_api.py:933",
+        "src/auth_guide/management_api.py:978"
+      ],
+      "analysis": "Cookie Max-Age and signed token lifetime are both 300 seconds; expired cookies may be omitted, producing an invalid-token response instead of the explicit expired outcome.",
+      "recommendation": "Keep the cookies long enough to identify an expired signed token, or otherwise preserve a distinguishable expired state, and cover browser cookie expiry.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "The UI obtains the CSRF cookies immediately before login submission. The five-minute lifetime is more than sufficient; extending the cookie lifetime is unnecessary.",
+      "outcome": "Declined: retain the five-minute pre-login cookie lifetime; the UI requests the cookies immediately before login."
+    },
+    {
+      "id": "RA-1",
+      "source_id": "review-agent-1",
+      "severity": "P2",
+      "description": "Restore CSRF state for a surviving browser session",
+      "evidence": [
+        "src/auth_guide/management_api.py:472",
+        "src/auth_guide/management_api.py:951"
+      ],
+      "analysis": "The browser session cookie is persistent, but the authenticated CSRF cookie has no Max-Age; an active session cannot obtain a replacement through session inspection.",
+      "recommendation": "Allow an authenticated session to recover its session-bound CSRF cookie and test a browser restart or lost CSRF cookie.",
+      "state": "decided",
+      "decision": "defer",
+      "route": null,
+      "rationale": "User deferred recovery of authenticated-session CSRF state to the add-session-account-data change; the storage and retrieval design remains to be decided.",
+      "deferred_to": "add-session-account-data",
+      "outcome": "Deferred by the user to add-session-account-data; requirement recorded in that change."
+    },
+    {
+      "id": "RA-2",
+      "source_id": "review-agent-1",
+      "severity": "P2",
+      "description": "Keep provider redirects within the browser origin and namespace",
+      "evidence": [
+        "src/auth_guide/management_api.py:1061",
+        "src/auth_guide/management_api.py:1084"
+      ],
+      "analysis": "Provider slash redirects use the internal ASGI transport host and provider path; the browser receives a location such as https://provider/api/v1/accounts.",
+      "recommendation": "Ensure browser-facing redirects remain on the public origin and browser namespace, with coverage for provider redirects.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted keeping browser-facing redirects on the public origin and browser namespace.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      },
+      "outcome": "Provider-local redirect locations are mapped to the public browser namespace; external destinations are preserved."
+    },
+    {
+      "id": "RA-3",
+      "source_id": "review-agent-1",
+      "severity": "P2",
+      "description": "Do not advertise unreachable provider session operations as browser operations",
+      "evidence": [
+        "src/auth_guide/management_api.py:1057",
+        "src/auth_guide/management_api.py:1136"
+      ],
+      "analysis": "The browser schema advertises provider session inspection and logout, but forwarding sends an account bearer and those provider endpoints require a session access bearer.",
+      "recommendation": "Reconcile the provider session endpoints and browser contract so advertised browser operations are usable and do not falsely return session-invalid errors.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted fixing the browser contract for provider session operations that cannot authenticate with the forwarded account token.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      },
+      "outcome": "Obsolete provider session inspection and logout routes and their browser schema entries are removed."
+    },
+    {
+      "id": "UR-1",
+      "source_id": "user-database-time-1",
+      "severity": "P2",
+      "description": "Use database time for browser session expiry and renewal.",
+      "evidence": [
+        "src/auth_guide/accounts/sessions.py:147",
+        "src/auth_guide/accounts/tokens.py:39"
+      ],
+      "analysis": "Python snapshots time before obtaining the session transaction; database evaluation should establish expiry and renewal consistently at the database update.",
+      "recommendation": "Evaluate browser session expiry and renewal against database time, keeping provider authorisation and cleanup consistent, with deterministic tests.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User directed that session expiry be set using database time.",
+      "dispatch": {
+        "state": "complete",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      },
+      "outcome": "Browser session issuance, atomic renewal, linked token expiry and cleanup use the SQLite database clock; deterministic clock-disagreement and delayed-check tests pass."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "no-action",
+      "resolved_at": 1797814402,
+      "source_ids": [
+        "independent-review-1"
+      ],
+      "item_ids": [
+        "IR-1"
+      ],
+      "counts": {
+        "total": 1,
+        "accepted": 0,
+        "varied": 0,
+        "no_action": 1,
+        "dispatched": 0,
+        "completed": 0,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "follow-up-complete",
+      "resolved_at": 1797816434,
+      "source_ids": [
+        "review-agent-1",
+        "independent-review-2"
+      ],
+      "item_ids": [
+        "RA-1",
+        "RA-2",
+        "RA-3"
+      ],
+      "counts": {
+        "total": 3,
+        "accepted": 2,
+        "varied": 0,
+        "no_action": 1,
+        "dispatched": 2,
+        "completed": 2,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "follow-up-complete",
+      "resolved_at": 1797855846,
+      "source_ids": [
+        "user-database-time-1",
+        "independent-review-database-time"
+      ],
+      "item_ids": [
+        "UR-1"
+      ],
+      "counts": {
+        "total": 1,
+        "accepted": 1,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 1,
+        "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
+}

@@ -71,6 +71,9 @@ class SecretReference:
             raise ValueError(msg)
 
 
+CSRF_SECRET_REFERENCE = SecretReference("csrf-signing-key")
+
+
 ResultT = TypeVar("ResultT")
 
 

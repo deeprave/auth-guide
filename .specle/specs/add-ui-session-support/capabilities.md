@@ -4,7 +4,7 @@ These are proposed outcomes, not current capability records. Completion applies 
 
 ## Added: Browser session and REST boundary
 
-The provider SHALL expose browser session functions under `/rest/v1/`, use an opaque Secure, HttpOnly, host-only, SameSite=Lax session cookie, and retain its session-bound API bearer server-side. It SHALL extend the session's inactivity expiry on authenticated requests, defaulting to a configurable 30 minutes; expired or revoked sessions SHALL NOT be revived. The browser has no refresh token. The browser boundary SHALL forward management requests and responses to the provider, supplying the session bearer and leaving authorisation to the provider. It SHALL expose the browser schema at `/rest/openapi.json`.
+The provider SHALL expose browser session functions under `/rest/v1/`, use an opaque Secure, HttpOnly, host-only, SameSite=Lax session cookie, and retain its session-bound API bearer server-side. It SHALL atomically check and extend the session's inactivity expiry using database time on authenticated requests, defaulting to a configurable 30 minutes; expired or revoked sessions SHALL NOT be revived. The browser has no refresh token. The browser boundary SHALL forward management requests and responses to the provider, supplying the session bearer and leaving authorisation to the provider. It SHALL expose the browser schema at `/rest/openapi.json`.
 
 - **WHEN** a browser session is used before its inactivity deadline, **THEN** its server-side expiry and cookie are renewed without rotating its API bearer.
 - **WHEN** a browser session expires or logout revokes it, **THEN** further protected requests are denied and its account token no longer authorises requests.
@@ -15,7 +15,9 @@ The provider SHALL expose browser session functions under `/rest/v1/`, use an op
 
 Sources: `provider-sessions`, `account-access-tokens`.
 
-Add browser session issuance, server-side bearer retention and sliding expiry without a browser refresh token. A browser session's linked account token SHALL remain unchanged for its lifetime and be revoked on logout, expiry or other invalidation. Adjust the existing rotation scenario to distinguish non-browser refresh from browser inactivity renewal, and retain existing replay protection where refresh credentials are used. The browser session SHALL directly reference its account; user-generated tokens remain independent.
+Add browser session issuance, server-side bearer retention and sliding expiry without a browser refresh token. A browser session's linked account token SHALL remain unchanged for its lifetime and be revoked on logout, expiry or other invalidation. Remove obsolete provider login, refresh, session inspection and logout endpoints; browser session entry points and inactivity renewal replace them. The browser session SHALL directly reference its account; user-generated tokens remain independent.
+
+Replace the provider-session requirements and scenarios that describe issuing or refreshing access/refresh pairs through password login with the browser-session lifecycle. Preserve password-change revocation and independent-token behaviour.
 
 - **WHEN** a browser session is renewed on use, **THEN** its session-bound account token is unchanged.
 - **WHEN** logout completes, **THEN** subsequent checks reject the session; an operation already past provider authorisation may finish.
@@ -24,9 +26,12 @@ Add browser session issuance, server-side bearer retention and sliding expiry wi
 
 Source: `management-api`.
 
-Add a separate browser-facing REST boundary and schema while leaving the provider API operations and paths as implemented. Browser requests SHALL be forwarded with the session account bearer, and the provider SHALL retain its operation-specific authorisation and token-management behaviour.
+Extend the existing browser-facing REST domain and schema with the session boundary and forwarded operations while preserving its public verification and recovery hand-offs and their existing security and redirect behaviour. Remove obsolete provider session operations; retain the other provider API paths. Browser requests SHALL be forwarded with the session account bearer, and the provider SHALL retain its operation-specific authorisation and token-management behaviour. Translate provider-local redirects to the browser namespace and public origin; preserve external destinations. Preserve route and schema composition from supplied namespace prefixes and version.
+
+Replace the existing session-management and password-login requirements and refresh scenarios with the browser session contract. Preserve the verification-required, recovery, account, token and Guide-authentication requirements.
 
 - **WHEN** an authorised browser request is forwarded, **THEN** the existing provider operation applies its normal permissions and returns its response.
+- **WHEN** the provider redirects to a path on its own API origin, **THEN** the browser receives the corresponding public browser-facing location.
 
 ## Updated: Provider initialisation and secret storage
 

@@ -11,6 +11,23 @@ from auth_guide.accounts.models import AccountRecord
 PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$PjSoTrIgSEYn0GfJ1m5dwCJmQtOaMjFFTIwHP6GJwrs"
 
 
+async def set_database_clock(now: datetime) -> None:
+    """Override SQLite's clock functions for deterministic session tests."""
+    connection = Tortoise.get_connection("default")
+    sqlite_connection = connection._connection
+    assert sqlite_connection is not None
+
+    def format_time(pattern, source, modifier):
+        seconds = float(modifier.split()[0])
+        return (now + timedelta(seconds=seconds)).isoformat(timespec="milliseconds")
+
+    def date_number(value):
+        return (now if value == "now" else datetime.fromisoformat(value)).timestamp()
+
+    await sqlite_connection.create_function("strftime", -1, format_time)
+    await sqlite_connection.create_function("julianday", 1, date_number)
+
+
 @pytest.fixture(autouse=True)
 async def database():
     await Tortoise.init(db_url="sqlite://:memory:", modules={"accounts": ["auth_guide.accounts.models"]})
@@ -60,6 +77,332 @@ async def test_internal_issuance_links_distinct_credentials_to_account():
     assert issued.access_token not in str(session.access_verifier)
     assert issued.refresh_token not in str(session.refresh_verifier)
     assert issued.account_token not in (await AccountTokenRecord.get(id=session.account_token_id)).verifier
+
+
+@pytest.mark.anyio
+async def test_browser_expiry_uses_database_clock_not_python_clock(monkeypatch):
+    import auth_guide.accounts.sessions as session_module
+    import auth_guide.accounts.tokens as token_module
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    class DistantFuture(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2200, 1, 1, tzinfo=tz or timezone.utc)
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="database-clock@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    await set_database_clock(datetime(2020, 1, 1, tzinfo=timezone.utc))
+    monkeypatch.setattr(session_module, "datetime", DistantFuture)
+    monkeypatch.setattr(token_module, "datetime", DistantFuture)
+    service = SessionService()
+    issued = await service.create_browser(account)
+    assert issued.access_expires_at == datetime(2020, 1, 1, 0, 30, tzinfo=timezone.utc)
+    assert await service.resolve_browser(issued.access_token) is not None
+    assert await resolve_account_token(issued.account_token) is not None
+    await service.cleanup()
+    assert await SessionRecord.filter(id=issued.session_id).exists()
+    await SessionRecord.filter(id=issued.session_id).update(access_expires_at=datetime(2000, 1, 1, tzinfo=timezone.utc))
+    assert await service.resolve_browser(issued.access_token) is None
+    assert await resolve_account_token(issued.account_token) is None
+    await service.cleanup()
+    assert not await SessionRecord.filter(id=issued.session_id).exists()
+
+
+@pytest.mark.anyio
+async def test_delayed_browser_check_uses_database_time(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    import auth_guide.accounts.sessions as session_module
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+
+    class DistantPast(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(1900, 1, 1, tzinfo=tz or timezone.utc)
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="delayed@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    service = SessionService()
+    await set_database_clock(datetime(2020, 1, 1, tzinfo=timezone.utc))
+    issued = await service.create_browser(account)
+    await SessionRecord.filter(id=issued.session_id).update(access_expires_at=datetime(2000, 1, 1, tzinfo=timezone.utc))
+    entered, resume = asyncio.Event(), asyncio.Event()
+    original_transaction = session_module.in_transaction
+
+    @asynccontextmanager
+    async def delayed_transaction():
+        entered.set()
+        await resume.wait()
+        async with original_transaction() as connection:
+            yield connection
+
+    monkeypatch.setattr(session_module, "datetime", DistantPast)
+    monkeypatch.setattr(session_module, "in_transaction", delayed_transaction)
+    pending = asyncio.create_task(service.resolve_browser(issued.access_token))
+    await entered.wait()
+    resume.set()
+    assert await pending is None
+
+
+@pytest.mark.anyio
+async def test_browser_session_persists_bearer_without_refresh_credential():
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    issued = await SessionService().create_browser(account)
+    stored = await SessionRecord.get(id=issued.session_id)
+    assert stored.account_id == account.id
+    assert stored.browser_api_token == issued.account_token
+    assert stored.refresh_verifier is None
+    assert stored.refresh_expires_at is None
+    assert await resolve_account_token(stored.browser_api_token) is not None
+    assert issued.access_token != issued.account_token
+
+
+@pytest.mark.anyio
+async def test_cleanup_removes_idle_browser_session_and_its_bearer():
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    service = SessionService()
+    issued = await service.create_browser(account)
+    await SessionRecord.filter(id=issued.session_id).update(
+        access_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)
+    )
+    await service.cleanup()
+    assert not await SessionRecord.filter(id=issued.session_id).exists()
+    assert await resolve_account_token(issued.account_token) is None
+
+
+@pytest.mark.anyio
+async def test_browser_use_renews_idle_expiry_without_rotating_bearer():
+    from auth_guide.accounts.sessions import SessionService
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    service = SessionService(browser_idle_lifetime=timedelta(minutes=45))
+    issued = await service.create_browser(account)
+    resolved = await service.resolve_browser(issued.access_token)
+    assert resolved is not None
+    assert resolved.browser_api_token == issued.account_token
+    assert resolved.access_expires_at >= issued.access_expires_at
+    assert await service.refresh(issued.access_token) is None
+
+
+@pytest.mark.anyio
+async def test_browser_use_cannot_revive_expired_or_revoked_sessions():
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    service = SessionService()
+    expired = await service.create_browser(account)
+    await SessionRecord.filter(id=expired.session_id).update(
+        access_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)
+    )
+    assert await service.resolve_browser(expired.access_token) is None
+    active = await service.create_browser(account)
+    session = await SessionRecord.get(id=active.session_id)
+    await service.revoke(session)
+    assert await service.resolve_browser(active.access_token) is None
+    assert await resolve_account_token(active.account_token) is None
+    assert (await SessionRecord.get(id=active.session_id)).browser_api_token is None
+
+
+@pytest.mark.anyio
+async def test_concurrent_browser_use_and_logout_cannot_restore_session():
+    import asyncio
+
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    service = SessionService()
+    issued = await service.create_browser(account)
+    session = await SessionRecord.get(id=issued.session_id)
+    await asyncio.gather(service.resolve_browser(issued.access_token), service.revoke(session))
+    assert await service.resolve_browser(issued.access_token) is None
+    assert await resolve_account_token(issued.account_token) is None
+
+
+@pytest.mark.anyio
+async def test_concurrent_browser_requests_cannot_renew_an_expired_session():
+    import asyncio
+
+    import httpx
+
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.accounts.tokens import resolve_account_token
+    from auth_guide.management_api import create_management_application
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    await SessionRecord.filter(id=issued.session_id).update(access_expires_at=datetime(2000, 1, 1, tzinfo=timezone.utc))
+    app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        responses = await asyncio.gather(client.get("/rest/v1/accounts/me"), client.get("/rest/v1/accounts/me"))
+    assert [response.status_code for response in responses] == [401, 401]
+    assert await resolve_account_token(issued.account_token) is None
+
+
+@pytest.mark.anyio
+async def test_browser_idle_period_is_configurable(tmp_path):
+    from anyio import Path as AsyncPath
+
+    from auth_guide.cli.config import resolve_configuration
+
+    config_file = tmp_path / "config.toml"
+    await AsyncPath(config_file).write_text("browser_session_idle_seconds = 2700\n")
+    assert resolve_configuration(config_file, environ={}).browser_session_idle_seconds == 2700
+
+
+@pytest.mark.anyio
+async def test_browser_forwarding_uses_its_session_bearer_and_provider_authorisation():
+    import httpx
+
+    from auth_guide.accounts.models import Grant
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.management_api import create_management_application
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    app = create_management_application(session_service=sessions)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        missing = await client.get("/rest/v1/accounts/me")
+        client.cookies.set("__Host-session", issued.access_token)
+        own = await client.get("/rest/v1/accounts/me", headers={"Authorization": "Bearer attacker-selected"})
+        denied = await client.get("/rest/v1/accounts")
+    assert missing.status_code == 401
+    assert own.status_code == 200 and own.json()["id"] == str(account.id)
+    assert denied.status_code == 403
+    assert Grant.ACCOUNTS_READ not in account.grants
+    assert issued.account_token not in own.text
+
+
+@pytest.mark.anyio
+async def test_browser_forwarding_preserves_query_and_mutation_with_alternate_namespace():
+    import httpx
+
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.browser_csrf import issue_csrf_token
+    from auth_guide.management_api import create_management_application
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser+test@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    app = create_management_application(
+        session_service=sessions,
+        csrf_signing_key="test-key",
+        api_prefix="/provider",
+        browser_prefix="/browser",
+        api_version="v9",
+    )
+    csrf = issue_csrf_token("test-key", issued.access_token, "session")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", csrf)
+        selected = await client.get("/browser/v9/accounts", params={"email": account.email})
+        updated = await client.patch(
+            "/browser/v9/accounts/me", json={"full_name": "Browser User"}, headers={"X-CSRF-Token": csrf}
+        )
+        invalid = await client.patch(
+            "/browser/v9/accounts/me", json={"email": "invalid"}, headers={"X-CSRF-Token": csrf}
+        )
+        old_login = await client.post("/browser/v9/sessions/login", json={}, headers={"X-CSRF-Token": csrf})
+        old_refresh = await client.post("/browser/v9/sessions/refresh", json={}, headers={"X-CSRF-Token": csrf})
+    assert selected.status_code == 200 and selected.json()["id"] == str(account.id)
+    assert updated.status_code == 200 and updated.json()["full_name"] == "Browser User"
+    assert (await AccountRecord.get(id=account.id)).full_name == "Browser User"
+    assert invalid.status_code == 422
+    assert old_login.status_code == old_refresh.status_code == 404
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("api_prefix", "browser_prefix", "version"), [("/api", "/rest", "v1"), ("/provider", "/browser", "v9")]
+)
+async def test_browser_redirects_keep_public_origin_and_external_destinations(api_prefix, browser_prefix, version):
+    import httpx
+    from fastapi.responses import RedirectResponse
+
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.management_api import create_management_application
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="redirect@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    app = create_management_application(
+        session_service=sessions, api_prefix=api_prefix, browser_prefix=browser_prefix, api_version=version
+    )
+
+    @app.get(f"{api_prefix}/{version}/external-redirect")
+    async def external_redirect():
+        return RedirectResponse("https://outside.example/destination?x=1")
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://public.example") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        local = await client.get(f"{browser_prefix}/{version}/accounts/", params={"email": "user+test@example.com"})
+        external = await client.get(f"{browser_prefix}/{version}/external-redirect")
+    assert local.status_code == 307
+    assert local.headers["location"] == f"{browser_prefix}/{version}/accounts?email=user%2Btest%40example.com"
+    assert external.status_code == 307
+    assert external.headers["location"] == "https://outside.example/destination?x=1"
+
+
+@pytest.mark.anyio
+async def test_browser_schema_keeps_public_handoffs_and_describes_forwarded_operations():
+    import httpx
+
+    from auth_guide.management_api import create_management_application
+
+    app = create_management_application(api_prefix="/provider", browser_prefix="/browser", api_version="v9")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        schema = (await client.get("/browser/openapi.json")).json()
+        handoff = await client.get("/browser/v9/email-verification/confirm")
+    assert handoff.status_code == 503
+    assert "/browser/v9/email-verification/confirm" in schema["paths"]
+    assert "/browser/v9/accounts/me" in schema["paths"]
+    assert schema["paths"]["/browser/v9/accounts/me"]["get"]["security"] == [{"BrowserSession": []}]
+    assert schema["paths"]["/browser/v9/session/login"]["post"]["security"] == [{"BrowserCSRF": []}]
+    assert schema["paths"]["/browser/v9/session/logout"]["post"]["security"] == [
+        {"BrowserSession": [], "BrowserCSRF": []}
+    ]
+    assert "/provider/v9/accounts/me" not in schema["paths"]
+    assert "/browser/v9/sessions/me" not in schema["paths"]
 
 
 @pytest.mark.anyio
@@ -187,40 +530,6 @@ async def test_refresh_failure_rolls_back_previous_credentials(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_session_http_inspection_refresh_and_logout():
-    import httpx
-
-    from auth_guide.accounts.sessions import SessionService
-    from auth_guide.management_api import create_management_application
-
-    account = await AccountRecord.create(id=uuid4(), email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
-    first = await SessionService().create(account)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
-    ) as client:
-        inspected = await client.get("/api/v1/sessions/me", headers={"Authorization": f"Bearer {first.access_token}"})
-        assert inspected.status_code == 200
-        assert inspected.json()["account_id"] == str(account.id)
-        assert (
-            await client.get("/api/v1/sessions/me", headers={"Authorization": f"Bearer {first.refresh_token}"})
-        ).status_code == 401
-        rotated = await client.post("/api/v1/sessions/refresh", json={"refresh_token": first.refresh_token})
-        assert rotated.status_code == 200
-        assert rotated.headers["cache-control"] == "no-store"
-        second = rotated.json()
-        assert (
-            await client.delete("/api/v1/sessions/me", headers={"Authorization": f"Bearer {second['access_token']}"})
-        ).status_code == 204
-        assert (
-            await client.post("/api/v1/sessions/refresh", json={"refresh_token": second["refresh_token"]})
-        ).status_code == 401
-        assert (
-            await client.get("/api/v1/accounts/me", headers={"Authorization": f"Bearer {second['account_token']}"})
-        ).status_code == 401
-        assert (await client.post("/api/v1/sessions")).status_code in (404, 405)
-
-
-@pytest.mark.anyio
 async def test_cleanup_retains_refreshable_sessions_and_removes_expired():
     from auth_guide.accounts.models import AccountTokenRecord, SessionRecord
     from auth_guide.accounts.sessions import SessionService
@@ -285,31 +594,30 @@ async def test_session_permissions_follow_current_account_grants():
         grants=[Grant.ACCOUNTS_READ, Grant.ACCOUNTS_MANAGE],
         password_hash=PASSWORD_HASH,
     )
-    issued = await SessionService().create(account)
+    issued = await SessionService().create_browser(account)
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
+        transport=httpx.ASGITransport(app=create_management_application(csrf_signing_key="test-key")),
+        base_url="https://example.test",
     ) as client:
-        headers = {"Authorization": f"Bearer {issued.access_token}"}
-        response = await client.get("/api/v1/sessions/me", headers=headers)
+        client.cookies.set("__Host-session", issued.access_token)
+        response = await client.get("/rest/v1/session")
         assert set(response.json()["grants"]) == {Grant.ACCOUNTS_READ, Grant.ACCOUNTS_MANAGE}
         account.grants = []
         await account.save(update_fields=["grants"])
-        response = await client.get("/api/v1/sessions/me", headers=headers)
+        response = await client.get("/rest/v1/session")
         assert response.json()["grants"] == []
         denied = await client.get("/api/v1/accounts", headers={"Authorization": f"Bearer {issued.account_token}"})
         assert denied.status_code == 403
         account.grants = [Grant.ACCOUNTS_READ]
         await account.save(update_fields=["grants"])
-        response = await client.get("/api/v1/sessions/me", headers=headers)
+        response = await client.get("/rest/v1/session")
         assert response.json()["grants"] == [Grant.ACCOUNTS_READ]
         allowed = await client.get("/api/v1/accounts", headers={"Authorization": f"Bearer {issued.account_token}"})
         assert allowed.status_code == 200
         assert [item["id"] for item in allowed.json()] == [str(account.id)]
-        rotated = await SessionService().refresh(issued.refresh_token)
-        assert rotated is not None
         from auth_guide.accounts.tokens import resolve_account_token
 
-        token = await resolve_account_token(rotated.account_token)
+        token = await resolve_account_token(issued.account_token)
         assert token is not None and token.scopes == [Grant.ACCOUNTS_READ]
 
 
@@ -359,30 +667,6 @@ async def test_raw_credentials_do_not_appear_in_storage_or_failure_logs(caplog):
     for raw in (issued.access_token, issued.refresh_token, issued.account_token):
         assert raw not in stored
         assert raw not in caplog.text
-
-
-@pytest.mark.anyio
-async def test_invalid_refresh_request_does_not_echo_credentials():
-    import httpx
-
-    from auth_guide.management_api import create_management_application
-
-    secret = "agr_sensitive_refresh_credential"
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=create_management_application()), base_url="https://example.test"
-    ) as client:
-        response = await client.post("/api/v1/sessions/refresh", json={"refresh_token": [secret]})
-        assert response.status_code == 401
-        assert response.json() == {"detail": "Session is invalid"}
-        assert secret not in response.text
-        combined = await client.post("/api/v1/sessions/refresh", json={"refresh_token": [secret], "extra": True})
-        assert combined.status_code == 401
-        assert combined.json() == {"detail": "Session is invalid"}
-        assert secret not in combined.text
-        missing = await client.post("/api/v1/sessions/refresh", json={})
-        assert missing.status_code == 422
-        extra = await client.post("/api/v1/sessions/refresh", json={"refresh_token": "agr_value", "extra": True})
-        assert extra.status_code == 422
 
 
 @pytest.mark.anyio

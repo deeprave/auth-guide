@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -12,6 +12,7 @@ from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.expressions import Q
 from tortoise.transactions import in_transaction
 
+from auth_guide.accounts.database_time import browser_expiry
 from auth_guide.accounts.models import (
     AccountRecord,
     AccountTokenRecord,
@@ -40,16 +41,28 @@ class SessionCredentials:
     refresh_expires_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class BrowserSessionCredentials:
+    session_id: UUID
+    access_token: str = field(repr=False)
+    account_token: str = field(repr=False)
+    access_expires_at: datetime
+
+
 class SessionService:
     """Manage sessions for already authenticated accounts."""
 
     def __init__(
-        self, access_lifetime: timedelta = timedelta(hours=24), refresh_lifetime: timedelta = timedelta(hours=36)
+        self,
+        access_lifetime: timedelta = timedelta(hours=24),
+        refresh_lifetime: timedelta = timedelta(hours=36),
+        browser_idle_lifetime: timedelta = timedelta(minutes=30),
     ):
-        if access_lifetime <= timedelta(0) or refresh_lifetime <= timedelta(0):
+        if access_lifetime <= timedelta(0) or refresh_lifetime <= timedelta(0) or browser_idle_lifetime <= timedelta(0):
             raise ValueError("Session lifetimes must be positive")
         self.access_lifetime = access_lifetime
         self.refresh_lifetime = refresh_lifetime
+        self.browser_idle_lifetime = browser_idle_lifetime
 
     async def create(self, account: AccountRecord, *, authenticated_login: bool = False) -> SessionCredentials:
         authenticated_account = account
@@ -87,8 +100,75 @@ class SessionService:
                 using_db=connection,
             )
         return SessionCredentials(
-            session.id, access, refresh, token.raw_value, session.access_expires_at, session.refresh_expires_at
+            session.id, access, refresh, token.raw_value, session.access_expires_at, now + self.refresh_lifetime
         )
+
+    async def create_browser(
+        self, account: AccountRecord, *, authenticated_login: bool = False
+    ) -> BrowserSessionCredentials:
+        authenticated_account = account
+        access = _credential("ags_")
+        token = await generate_account_token()
+        async with in_transaction() as connection:
+            account = await AccountRecord.including_inactive().using_db(connection).get(id=authenticated_account.id)
+            if not account.is_active or (
+                authenticated_login
+                and (
+                    not account.email_verified
+                    or account.email != authenticated_account.email
+                    or account.password_hash != authenticated_account.password_hash
+                )
+            ):
+                raise ValueError("Account is no longer eligible")
+            account_token = await AccountTokenRecord.create(
+                id=uuid4(),
+                account=account,
+                label="session",
+                session_bound=True,
+                verifier=token.verifier,
+                scopes=list(account.grants),
+                using_db=connection,
+            )
+            session = await SessionRecord.create(
+                id=uuid4(),
+                account=account,
+                account_token=account_token,
+                access_verifier=_verifier(access),
+                browser_api_token=token.raw_value,
+                access_expires_at=await browser_expiry(connection, self.browser_idle_lifetime),
+                using_db=connection,
+            )
+        return BrowserSessionCredentials(session.id, access, token.raw_value, session.access_expires_at)
+
+    async def resolve_browser(self, credential: str) -> SessionRecord | None:
+        """Resolve and atomically renew an active browser session."""
+        if not credential.startswith("ags_"):
+            return None
+        async with in_transaction() as connection:
+            session = (
+                await SessionRecord.filter(access_verifier=_verifier(credential), revoked=False)
+                .using_db(connection)
+                .select_related("account", "account_token")
+                .first()
+            )
+            if (
+                session is None
+                or session.browser_api_token is None
+                or session.account_token is None
+                or not session.account.is_active
+            ):
+                return None
+            changed, _ = await connection.execute_query(
+                "UPDATE sessions SET access_expires_at = "
+                "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', printf('%+.6f seconds', ?)) "
+                "WHERE id = ? AND revoked = 0 AND account_token_id = ? "
+                "AND browser_api_token IS NOT NULL AND julianday(access_expires_at) > julianday('now')",
+                [self.browser_idle_lifetime.total_seconds(), str(session.id), str(session.account_token_id)],
+            )
+            if not changed:
+                return None
+            await session.refresh_from_db(using_db=connection, fields=["access_expires_at"])
+            return session
 
     async def resolve_access(self, credential: str) -> SessionRecord | None:
         if not credential.startswith("ags_"):
@@ -132,6 +212,7 @@ class SessionService:
                 )
                 if (
                     session is not None
+                    and session.refresh_expires_at is not None
                     and session.refresh_expires_at > now
                     and session.account.is_active
                     and session.account_token is not None
@@ -171,7 +252,7 @@ class SessionService:
                         refresh,
                         token.raw_value,
                         session.access_expires_at,
-                        session.refresh_expires_at,
+                        now + self.refresh_lifetime,
                     )
         return result
 
@@ -181,7 +262,8 @@ class SessionService:
             if current is None:
                 return
             current.revoked = True
-            await current.save(using_db=connection, update_fields=["revoked"])
+            current.browser_api_token = None
+            await current.save(using_db=connection, update_fields=["revoked", "browser_api_token"])
             await SessionNotificationRecord.filter(session_id=current.id).using_db(connection).delete()
             if current.account_token_id:
                 await AccountTokenRecord.filter(id=current.account_token_id).using_db(connection).delete()
@@ -213,7 +295,8 @@ class SessionService:
                     )
                 continue
             session.revoked = True
-            await session.save(using_db=connection, update_fields=["revoked"])
+            session.browser_api_token = None
+            await session.save(using_db=connection, update_fields=["revoked", "browser_api_token"])
             await SessionNotificationRecord.filter(session_id=session.id).using_db(connection).delete()
             if session.account_token_id:
                 await AccountTokenRecord.filter(id=session.account_token_id).using_db(connection).delete()
@@ -236,8 +319,14 @@ class SessionService:
     async def cleanup(self) -> None:
         now = datetime.now(timezone.utc)
         async with in_transaction() as connection:
+            browser_expired = await connection.execute_query_dict(
+                "SELECT id FROM sessions WHERE browser_api_token IS NOT NULL "
+                "AND julianday(access_expires_at) <= julianday('now')"
+            )
             expired = await SessionRecord.filter(
-                Q(revoked=True) | (Q(refresh_expires_at__lte=now) & Q(access_expires_at__lte=now))
+                Q(revoked=True)
+                | (Q(refresh_expires_at__lte=now) & Q(access_expires_at__lte=now))
+                | Q(id__in=[row["id"] for row in browser_expired])
             ).using_db(connection)
             for session in expired:
                 if session.account_token_id:

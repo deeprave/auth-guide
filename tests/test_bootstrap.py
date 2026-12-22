@@ -99,3 +99,55 @@ async def test_local_initialisation_rolls_back_database_and_key_after_token_fail
     async with PlatformSecretProvider("auth-guide", keyring) as secrets:
         with pytest.raises(MissingSecretError):
             await secrets.resolve(await database_key_reference(tmp_path, DEFAULT_NAMESPACE))
+
+
+@pytest.mark.anyio
+async def test_initialisation_creates_a_persistent_namespaced_csrf_secret(tmp_path, monkeypatch) -> None:
+    import auth_guide.secrets as secrets_module
+    from auth_guide.secrets import CSRF_SECRET_REFERENCE
+
+    keyring = MemoryKeyring()
+    monkeypatch.setattr(secrets_module, "keyring", keyring)
+    await initialise_provider(tmp_path, "administrator@example.com", namespace="isolated-guide")
+    async with PlatformSecretProvider("isolated-guide", keyring) as provider:
+        first = await provider.resolve(CSRF_SECRET_REFERENCE)
+    async with PlatformSecretProvider("isolated-guide", keyring) as provider:
+        assert await provider.resolve(CSRF_SECRET_REFERENCE) == first
+    assert len(first) >= 32
+    async with PlatformSecretProvider("auth-guide", keyring) as provider:
+        with pytest.raises(MissingSecretError):
+            await provider.resolve(CSRF_SECRET_REFERENCE)
+
+
+@pytest.mark.anyio
+async def test_failed_initialisation_removes_only_new_csrf_secret(tmp_path, monkeypatch) -> None:
+    import auth_guide.bootstrap as bootstrap_module
+    import auth_guide.secrets as secrets_module
+    from auth_guide.secrets import CSRF_SECRET_REFERENCE
+
+    keyring = MemoryKeyring()
+    monkeypatch.setattr(secrets_module, "keyring", keyring)
+
+    async def fail_token_generation():
+        raise RuntimeError("token persistence failed")
+
+    monkeypatch.setattr(bootstrap_module, "generate_account_token", fail_token_generation)
+    with pytest.raises(RuntimeError, match="token persistence failed"):
+        await initialise_provider(tmp_path, "administrator@example.com")
+    async with PlatformSecretProvider("auth-guide", keyring) as provider:
+        with pytest.raises(MissingSecretError):
+            await provider.resolve(CSRF_SECRET_REFERENCE)
+
+
+@pytest.mark.anyio
+async def test_initialisation_does_not_remove_preexisting_csrf_secret(tmp_path, monkeypatch) -> None:
+    import auth_guide.secrets as secrets_module
+    from auth_guide.secrets import CSRF_SECRET_REFERENCE, SecretAlreadyExistsError
+
+    keyring = MemoryKeyring()
+    keyring.set_password("auth-guide", CSRF_SECRET_REFERENCE.name, "pre-existing-value")
+    monkeypatch.setattr(secrets_module, "keyring", keyring)
+    with pytest.raises(SecretAlreadyExistsError):
+        await initialise_provider(tmp_path, "administrator@example.com")
+    assert keyring.get_password("auth-guide", CSRF_SECRET_REFERENCE.name) == "pre-existing-value"
+    assert not await (AsyncPath(tmp_path) / f"{DEFAULT_NAMESPACE}.sqlite3").exists()

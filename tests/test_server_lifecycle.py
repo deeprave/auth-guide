@@ -30,7 +30,7 @@ from auth_guide.accounts import (
 from auth_guide.bootstrap import initialise_provider
 from auth_guide.cli.config import resolve_configuration
 from auth_guide.provider import DEFAULT_NAMESPACE
-from auth_guide.secrets import PlatformSecretProvider
+from auth_guide.secrets import CSRF_SECRET_REFERENCE, PlatformSecretProvider
 from auth_guide.server import ProviderServerRuntime, ServerRuntimeError, ServerSettings
 from auth_guide.server.lifecycle import (
     LifecycleError,
@@ -151,6 +151,7 @@ async def test_foreground_runtime_serves_https_rebuilds_and_cleans_up(tmp_path, 
 
     keyring = MemoryKeyring()
     keyring.set_password("auth-guide", "smtp-host", "smtp.example.com")
+    keyring.set_password("auth-guide", CSRF_SECRET_REFERENCE.name, "test-signing-key-for-runtime")
     monkeypatch.setattr(secrets_module, "keyring", keyring)
     original_create_server = runtime_module.create_management_server
     delivery_services = []
@@ -267,11 +268,28 @@ async def test_foreground_runtime_serves_https_rebuilds_and_cleans_up(tmp_path, 
 
 
 @pytest.mark.anyio
+async def test_runtime_rejects_missing_csrf_secret_without_replacing_it(tmp_path, monkeypatch) -> None:
+    import auth_guide.secrets as secrets_module
+
+    keyring = MemoryKeyring()
+    monkeypatch.setattr(secrets_module, "keyring", keyring)
+    await initialise_provider(tmp_path, "administrator@example.com")
+    del keyring.values[("auth-guide", CSRF_SECRET_REFERENCE.name)]
+    config_file = Path(tmp_path) / "config.toml"
+    await AsyncPath(config_file).write_text('listen = "https://127.0.0.1:9443"\n', encoding="utf-8")
+    runtime = ProviderServerRuntime(ServerSettings(resolve_configuration(config_file)))
+    with pytest.raises(ServerRuntimeError, match="csrf-signing-key"):
+        await runtime.serve()
+    assert ("auth-guide", CSRF_SECRET_REFERENCE.name) not in keyring.values
+
+
+@pytest.mark.anyio
 async def test_runtime_requires_existing_ca_without_initialising_it(tmp_path, monkeypatch) -> None:
     """Server readiness fails safely when local TLS has not been explicitly initialised."""
     import auth_guide.secrets as secrets_module
 
     keyring = MemoryKeyring()
+    keyring.set_password("auth-guide", CSRF_SECRET_REFERENCE.name, "test-signing-key-for-runtime")
     monkeypatch.setattr(secrets_module, "keyring", keyring)
     config_file = Path(tmp_path) / "config.toml"
     await AsyncPath(config_file).write_text('listen = "https://127.0.0.1:9443"\n', encoding="utf-8")
@@ -421,13 +439,14 @@ async def test_background_commands_manage_one_real_detached_runtime(tmp_path, mo
 @pytest.mark.anyio
 async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tmp_path, monkeypatch) -> None:
     """Each HTTPS runtime generation owns cleanup and uses its reloaded session lifetimes."""
-    from datetime import datetime
+    from datetime import timedelta
 
     import auth_guide.secrets as secrets_module
     from auth_guide.accounts.sessions import SessionService
     from auth_guide.accounts.verification import EmailVerificationService
 
     keyring = MemoryKeyring()
+    keyring.set_password("auth-guide", CSRF_SECRET_REFERENCE.name, "test-signing-key-for-runtime")
     monkeypatch.setattr(secrets_module, "keyring", keyring)
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.bind(("127.0.0.1", 0))
@@ -491,13 +510,12 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
         first_verification = await asyncio.wait_for(verification_started.get(), timeout=5)
         await asyncio.wait_for(ready.wait(), timeout=5)
         account = await AccountRecord.get(id=account_id)
-        issued = await first_service.create(account)
-        assert (issued.refresh_expires_at - issued.access_expires_at).total_seconds() == 120
+        issued = await first_service.create_browser(account)
         paths = paths_for(tmp_path)
         async with httpx.AsyncClient(verify=trusted_context, headers={"Connection": "close"}) as client:
             url = f"https://127.0.0.1:{port}"
-            headers = {"Authorization": f"Bearer {issued.access_token}"}
-            assert (await client.get(f"{url}/api/v1/sessions/me", headers=headers)).status_code == 200
+            client.cookies.set("__Host-session", issued.access_token)
+            assert (await client.get(f"{url}/rest/v1/session")).json()["authenticated"] is True
             await write_configuration(300, 480)
             runtime._reload_requested.set()
             assert await asyncio.wait_for(stopped.get(), timeout=5) is first_service
@@ -512,14 +530,10 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
                 await asyncio.sleep(0.02)
             else:
                 pytest.fail("Server did not reload the session runtime")
-            assert (await client.get(f"{url}/api/v1/sessions/me", headers=headers)).status_code == 200
-            rotated = await client.post(f"{url}/api/v1/sessions/refresh", json={"refresh_token": issued.refresh_token})
-            assert rotated.status_code == 200
-            credentials = rotated.json()
-            access_expiry = datetime.fromisoformat(credentials["access_expires_at"])
-            refresh_expiry = datetime.fromisoformat(credentials["refresh_expires_at"])
-            assert (refresh_expiry - access_expiry).total_seconds() == 180
-            assert (access_expiry - issued.access_expires_at).total_seconds() >= 179
+            assert (await client.get(f"{url}/rest/v1/session")).json()["authenticated"] is True
+            assert second_service.access_lifetime == timedelta(seconds=300)
+            assert second_service.refresh_lifetime == timedelta(seconds=480)
+
         runtime._shutdown_requested.set()
         await asyncio.wait_for(serving, timeout=5)
         assert await asyncio.wait_for(stopped.get(), timeout=5) is second_service

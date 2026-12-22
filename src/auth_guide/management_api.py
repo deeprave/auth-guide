@@ -1,12 +1,14 @@
 """HTTPS-only management API application factory."""
 
 import logging
+import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Annotated, Self
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit, urlunsplit
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response, Security, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -15,7 +17,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
-from tortoise.exceptions import DoesNotExist, IntegrityError
+from tortoise.exceptions import DBConnectionError, DoesNotExist, IntegrityError, OperationalError
 from tortoise.transactions import in_transaction
 from uvicorn import Config, Server
 
@@ -32,6 +34,7 @@ from auth_guide.accounts.sessions import SessionService
 from auth_guide.accounts.signup import valid_signup_name, valid_signup_password
 from auth_guide.accounts.verification import EmailVerificationService, InactiveVerificationAccountError
 from auth_guide.background_email import BackgroundEmail
+from auth_guide.browser_csrf import issue_csrf_token, validate_csrf_token
 from auth_guide.email_delivery import EmailDeliveryError
 from auth_guide.email_templates import EmailRenderer
 from auth_guide.endpoint_paths import (
@@ -96,12 +99,6 @@ class PasswordLoginRequest(RequestModel):
     email: str
     password: str
     verification_code: str | None = None
-
-
-class SessionRefreshRequest(RequestModel):
-    """A refresh credential supplied outside URLs."""
-
-    refresh_token: str
 
 
 class TokenCreationRequest(RequestModel):
@@ -238,6 +235,7 @@ def create_management_application(
     api_prefix: str = DEFAULT_API_PREFIX,
     browser_prefix: str = DEFAULT_BROWSER_PREFIX,
     api_version: str = DEFAULT_API_VERSION,
+    csrf_signing_key: str | None = None,
 ) -> FastAPI:
     """Create the provider's versioned management API application."""
     application = FastAPI(
@@ -249,8 +247,20 @@ def create_management_application(
     )
 
     paths = EndpointPaths(api_prefix, browser_prefix, api_version)
+    application.state.csrf_signing_key = csrf_signing_key
     provider_router = APIRouter(prefix=paths.api)
     browser_router = APIRouter(prefix=paths.browser)
+
+    @application.middleware("http")
+    async def prevent_session_response_caching(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path in {
+            f"{paths.browser}/session",
+            f"{paths.browser}/session/login",
+            f"{paths.browser}/session/logout",
+        }:
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @application.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> Response:
@@ -258,13 +268,6 @@ def create_management_application(
             return JSONResponse(status_code=422, content={"detail": "Invalid recovery request"})
         if request.url.path.startswith(f"{paths.api}/accounts/") and request.url.path.endswith("/password"):
             return JSONResponse(status_code=422, content={"detail": "Invalid password request"})
-        if request.url.path == f"{paths.api}/sessions/login":
-            return JSONResponse(status_code=422, content={"detail": "Invalid login request"})
-        if request.url.path == f"{paths.api}/sessions/refresh":
-            errors = exc.errors()
-            if any(error["loc"] == ("body", "refresh_token") and error["type"] == "string_type" for error in errors):
-                return JSONResponse(status_code=401, content={"detail": "Session is invalid"})
-            return JSONResponse(status_code=422, content={"detail": "Invalid refresh request"})
         return await request_validation_exception_handler(request, exc)
 
     sessions = session_service or SessionService()
@@ -415,10 +418,7 @@ def create_management_application(
         dispatcher.submit(notify_password_change(account))
         return {"status": "password_changed"}
 
-    @provider_router.post("/sessions/login")
-    async def password_login(
-        request: PasswordLoginRequest, response: Response, store: Annotated[AccountStore, Depends(require_store)]
-    ) -> dict:
+    async def perform_password_login(request: PasswordLoginRequest, response: Response, store: AccountStore) -> dict:
         order = verification_service.reserve_request() if verification_service is not None else None
         try:
             email = await normalise_account_email(request.email)
@@ -458,65 +458,30 @@ def create_management_application(
             response.headers["Cache-Control"] = "no-store"
             return {"status": "verification_requested"}
         try:
-            result = await sessions.create(authenticated_account, authenticated_login=True)
+            browser_result = await sessions.create_browser(authenticated_account, authenticated_login=True)
+            response.set_cookie(
+                "__Host-session",
+                browser_result.access_token,
+                max_age=int(sessions.browser_idle_lifetime.total_seconds()),
+                secure=True,
+                httponly=True,
+                samesite="lax",
+                path="/",
+            )
+            if csrf_signing_key is not None:
+                response.set_cookie(
+                    "__Host-csrf",
+                    issue_csrf_token(csrf_signing_key, browser_result.access_token, "session"),
+                    secure=True,
+                    httponly=False,
+                    samesite="lax",
+                    path="/",
+                )
+            response.delete_cookie("__Host-login", secure=True, httponly=True, samesite="lax", path="/")
+            response.headers["Cache-Control"] = "no-store"
+            return {"must_change_password": account.must_change_password}
         except (ValueError, DoesNotExist):
             raise HTTPException(status_code=401, detail="Login is invalid") from None
-        response.headers["Cache-Control"] = "no-store"
-        return {
-            "access_token": result.access_token,
-            "refresh_token": result.refresh_token,
-            "account_token": result.account_token,
-            "access_expires_at": result.access_expires_at,
-            "refresh_expires_at": result.refresh_expires_at,
-            "must_change_password": account.must_change_password,
-        }
-
-    @provider_router.get("/sessions/me")
-    async def inspect_session(
-        credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],
-    ) -> dict:
-        session = (
-            await sessions.resolve_access(credentials.credentials)
-            if credentials and credentials.scheme.lower() == "bearer"
-            else None
-        )
-        if session is None or session.account_token is None:
-            raise HTTPException(status_code=401, detail="Session is invalid", headers={"WWW-Authenticate": "Bearer"})
-        return {
-            "account_id": str(session.account.id),
-            "notifications": await sessions.take_notifications(session),
-            "grants": list(session.account.grants),
-            "access_expires_at": session.access_expires_at,
-            "refresh_expires_at": session.refresh_expires_at,
-        }
-
-    @provider_router.post("/sessions/refresh")
-    async def refresh_session(request: SessionRefreshRequest, response: Response) -> dict:
-        result = await sessions.refresh(request.refresh_token)
-        if result is None:
-            raise HTTPException(status_code=401, detail="Session is invalid")
-        response.headers["Cache-Control"] = "no-store"
-        return {
-            "access_token": result.access_token,
-            "refresh_token": result.refresh_token,
-            "account_token": result.account_token,
-            "access_expires_at": result.access_expires_at,
-            "refresh_expires_at": result.refresh_expires_at,
-        }
-
-    @provider_router.delete("/sessions/me", status_code=204)
-    async def logout_session(
-        credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer_scheme)],
-    ) -> Response:
-        session = (
-            await sessions.resolve_access(credentials.credentials)
-            if credentials and credentials.scheme.lower() == "bearer"
-            else None
-        )
-        if session is None:
-            raise HTTPException(status_code=401, detail="Session is invalid", headers={"WWW-Authenticate": "Bearer"})
-        await sessions.revoke(session)
-        return Response(status_code=204)
 
     @provider_router.get("/accounts/me", response_model=AccountResponse)
     async def read_own_account(
@@ -903,8 +868,209 @@ def create_management_application(
             await require_account_grant(Grant.TOKENS_MANAGE, principal)
         await token.delete()
 
+    def check_browser_csrf(request: Request, binding: str, purpose: str) -> str:
+        cookie = request.cookies.get("__Host-csrf", "")
+        header = request.headers.get("X-CSRF-Token", "")
+        if (
+            csrf_signing_key is None
+            or not cookie
+            or not header
+            or not secrets.compare_digest(cookie.encode(), header.encode())
+        ):
+            return "invalid"
+        return validate_csrf_token(
+            csrf_signing_key, binding, purpose, cookie, lifetime=300 if purpose == "login" else None
+        )
+
+    async def resolve_browser_session(credential: str):
+        try:
+            return await sessions.resolve_browser(credential)
+        except (OperationalError, DBConnectionError, OSError):
+            raise HTTPException(status_code=503, detail="Session storage is unavailable") from None
+
+    @browser_router.get("/session")
+    async def browser_session(request: Request, response: Response) -> dict:
+        if csrf_signing_key is None:
+            raise HTTPException(status_code=503, detail="Browser session is unavailable")
+        credential = request.cookies.get("__Host-session", "")
+        session = await resolve_browser_session(credential) if credential else None
+        response.headers["Cache-Control"] = "no-store"
+        if session is None:
+            binding = secrets.token_urlsafe(32)
+            response.set_cookie(
+                "__Host-login", binding, max_age=300, secure=True, httponly=True, samesite="lax", path="/"
+            )
+            response.set_cookie(
+                "__Host-csrf",
+                issue_csrf_token(csrf_signing_key, binding, "login"),
+                max_age=300,
+                secure=True,
+                samesite="lax",
+                path="/",
+            )
+            if credential:
+                response.delete_cookie("__Host-session", secure=True, httponly=True, samesite="lax", path="/")
+            return {"authenticated": False}
+        try:
+            notifications = await sessions.take_notifications(session)
+        except (OperationalError, DBConnectionError, OSError):
+            raise HTTPException(status_code=503, detail="Session storage is unavailable") from None
+        response.set_cookie(
+            "__Host-session",
+            credential,
+            max_age=int(sessions.browser_idle_lifetime.total_seconds()),
+            secure=True,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return {
+            "authenticated": True,
+            "account_id": str(session.account.id),
+            "grants": list(session.account.grants),
+            "notifications": notifications,
+            "access_expires_at": session.access_expires_at,
+        }
+
+    @browser_router.post(
+        "/session/login",
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": PasswordLoginRequest.model_json_schema()}},
+            }
+        },
+    )
+    async def browser_login(request: Request, response: Response) -> dict:
+        binding = request.cookies.get("__Host-login", "")
+        outcome = check_browser_csrf(request, binding, "login") if binding else "invalid"
+        if outcome != "valid":
+            raise HTTPException(
+                status_code=403, detail="CSRF token expired" if outcome == "expired" else "Invalid CSRF token"
+            )
+        try:
+            payload = PasswordLoginRequest.model_validate_json(await request.body())
+        except ValidationError:
+            raise HTTPException(status_code=422, detail="Invalid login request") from None
+        try:
+            store = await require_store()
+            return await perform_password_login(payload, response, store)
+        except (OperationalError, DBConnectionError, OSError):
+            raise HTTPException(status_code=503, detail="Session storage is unavailable") from None
+
+    @browser_router.post("/session/logout", status_code=204)
+    async def browser_logout(request: Request, response: Response) -> Response:
+        credential = request.cookies.get("__Host-session", "")
+        session = await resolve_browser_session(credential) if credential else None
+        if session is None:
+            invalid = JSONResponse(status_code=401, content={"detail": "Session is invalid"})
+            if credential:
+                invalid.delete_cookie("__Host-session", secure=True, httponly=True, samesite="lax", path="/")
+            return invalid
+        if check_browser_csrf(request, credential, "session") != "valid":
+            raise HTTPException(status_code=403, detail="Invalid CSRF token")
+        try:
+            await sessions.revoke(session)
+        except Exception:
+            raise HTTPException(status_code=503, detail="Session is unavailable") from None
+        response.headers["Cache-Control"] = "no-store"
+        response.delete_cookie("__Host-session", secure=True, httponly=True, samesite="lax", path="/")
+        response.delete_cookie("__Host-csrf", secure=True, samesite="lax", path="/")
+        response.status_code = 204
+        return response
+
     application.include_router(provider_router)
     application.include_router(browser_router)
+
+    @application.api_route(
+        f"{paths.browser}/{{provider_path:path}}",
+        methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+        include_in_schema=False,
+    )
+    async def forward_browser_request(request: Request, provider_path: str) -> Response:
+        """Forward a browser request using only its server-held session bearer."""
+        credential = request.cookies.get("__Host-session", "")
+        session = await resolve_browser_session(credential) if credential else None
+        if session is None or session.browser_api_token is None:
+            response = JSONResponse(status_code=401, content={"detail": "Session is invalid"})
+            if credential:
+                response.delete_cookie("__Host-session", secure=True, httponly=True, samesite="lax", path="/")
+            return response
+        if (
+            request.method not in {"GET", "HEAD", "OPTIONS"}
+            and check_browser_csrf(request, credential, "session") != "valid"
+        ):
+            return JSONResponse(status_code=403, content={"detail": "Invalid CSRF token"})
+        if any(part in {".", ".."} for part in provider_path.split("/")):
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        blocked = {
+            "authorization",
+            "cookie",
+            "host",
+            "connection",
+            "transfer-encoding",
+            "content-length",
+            "keep-alive",
+            "proxy-authenticate",
+            "proxy-authorization",
+            "te",
+            "trailer",
+            "upgrade",
+        }
+        blocked.update(
+            part.strip().lower() for part in request.headers.get("connection", "").split(",") if part.strip()
+        )
+        headers = [(key, value) for key, value in request.headers.items() if key.lower() not in blocked]
+        headers.append(("Authorization", f"Bearer {session.browser_api_token}"))
+        target = f"{paths.api}/{provider_path}"
+        if request.url.query:
+            target += f"?{request.url.query}"
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=application), base_url="https://provider"
+        ) as client:
+            async with client.stream(
+                request.method, target, headers=headers, content=await request.body()
+            ) as forwarded:
+                content = b"".join([chunk async for chunk in forwarded.aiter_raw()])
+                response = Response(content=content, status_code=forwarded.status_code)
+                hop_headers = {
+                    b"connection",
+                    b"transfer-encoding",
+                    b"keep-alive",
+                    b"proxy-authenticate",
+                    b"proxy-authorization",
+                    b"te",
+                    b"trailer",
+                    b"upgrade",
+                }
+                hop_headers.update(
+                    part.strip().lower().encode()
+                    for part in forwarded.headers.get("connection", "").split(",")
+                    if part.strip()
+                )
+                response.raw_headers = [
+                    (key, value) for key, value in forwarded.headers.raw if key.lower() not in hop_headers
+                ]
+                location = response.headers.get("location")
+                if location and 300 <= response.status_code < 400:
+                    parts = urlsplit(location)
+                    local_origin = (not parts.scheme and not parts.netloc) or (
+                        parts.scheme == "https" and parts.netloc == "provider"
+                    )
+                    if local_origin and (parts.path == paths.api or parts.path.startswith(f"{paths.api}/")):
+                        browser_path = paths.browser + parts.path[len(paths.api) :]
+                        response.headers["location"] = urlunsplit(("", "", browser_path, parts.query, parts.fragment))
+        response.set_cookie(
+            "__Host-session",
+            credential,
+            max_age=int(sessions.browser_idle_lifetime.total_seconds()),
+            secure=True,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return response
+
     legacy_routes = [
         route
         for route in application.routes
@@ -923,7 +1089,36 @@ def create_management_application(
     @application.get(f"{browser_prefix.rstrip('/')}/openapi.json", include_in_schema=False)
     async def browser_openapi() -> dict:
         """Describe the currently available browser-facing operations."""
-        return get_openapi(title="auth-guide browser API", version=application.version, routes=browser_router.routes)
+        document = get_openapi(
+            title="auth-guide browser API", version=application.version, routes=browser_router.routes
+        )
+        provider = get_openapi(
+            title="auth-guide provider API", version=application.version, routes=provider_router.routes
+        )
+        components = document.setdefault("components", {})
+        for section, values in provider.get("components", {}).items():
+            if section != "securitySchemes":
+                components.setdefault(section, {}).update(values)
+        components.setdefault("securitySchemes", {}).update(
+            {
+                "BrowserSession": {"type": "apiKey", "in": "cookie", "name": "__Host-session"},
+                "BrowserCSRF": {"type": "apiKey", "in": "header", "name": "X-CSRF-Token"},
+            }
+        )
+        document["paths"][f"{paths.browser}/session/login"]["post"]["security"] = [{"BrowserCSRF": []}]
+        document["paths"][f"{paths.browser}/session/logout"]["post"]["security"] = [
+            {"BrowserSession": [], "BrowserCSRF": []}
+        ]
+        for provider_path, operations in provider["paths"].items():
+            browser_path = paths.browser + provider_path[len(paths.api) :]
+            if browser_path in document["paths"]:
+                continue
+            for method, operation in operations.items():
+                operation["security"] = [
+                    {"BrowserSession": [], **({"BrowserCSRF": []} if method not in {"get", "head", "options"} else {})}
+                ]
+            document["paths"][browser_path] = operations
+        return document
 
     return application
 

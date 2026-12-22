@@ -59,9 +59,6 @@ _.do_GET
 _.log_message
 restore_record_factory
 _.dependencies
-_.inspect_session
-_.refresh_session
-_.logout_session
 _.database
 _.handle_validation_error
 _.create_secret
@@ -69,7 +66,6 @@ _.set_secret
 _.delete_secret
 _.confirm_email
 _.email_verification
-_.password_login
 _.hand_off_recovery_code
 _.request_password_recovery
 _.complete_password_recovery
@@ -77,3 +73,9 @@ _.complete_password_recovery
 _.public_signup
 _.provider_openapi
 _.browser_openapi
+_.prevent_session_response_caching
+_.browser_session
+_.browser_logout
+_.forward_browser_request
+_.raw_headers
+_.external_redirect

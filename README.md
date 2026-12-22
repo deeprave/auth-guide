@@ -47,17 +47,23 @@ Rules should be added for observed log messages and accompanied by a regression 
 
 ## Provider sessions
 
-The provider creates sessions internally after password login; it does not expose an unauthenticated operation that creates a session without verifying credentials. Access and refresh lifetimes are configured in the provider TOML as positive integer `session_access_seconds` and `session_refresh_seconds`, defaulting to 86400 (24 hours) and 129600 (36 hours).
+Browser clients use the same-origin `/rest/v1` interface. `GET /rest/v1/session` reports session status; before login it sets a temporary HttpOnly binding cookie and a separate JavaScript-readable CSRF cookie. Immediately before submitting `POST /rest/v1/session/login`, read the CSRF cookie and send its value in the `X-CSRF-Token` header. Successful login sets a Secure, HttpOnly session cookie and returns the password-change flag; the session's provider API bearer stays on the server. The CSRF cookie is bound to the new session and its value must accompany state-changing browser requests, including `POST /rest/v1/session/logout`. Successful logout returns 204 and invalidates the session and its API bearer.
+
+Browser sessions use a sliding inactivity limit, configured with the positive integer `browser_session_idle_seconds` in provider TOML (default 1800 seconds). Authenticated requests renew the server-side expiry and session cookie; an expired session requires login. The browser does not receive a refresh credential. Session state and the internal API bearer are protected by the existing SQLCipher store. Provider `init` creates the separate CSRF signing secret in the configured platform-secret namespace; an unavailable secret prevents server readiness. Deploy the UI and browser API under the same HTTPS origin and configure any trusted reverse proxy appropriately. Session and CSRF cookies are host-only, Secure and SameSite=Lax. Sensitive session responses are not cached.
+
+An unauthenticated `GET /rest/v1/session` returns `{"authenticated": false}`; an active session returns `authenticated: true`, account ID, grants, notifications and expiry. Protected requests return 401 for an invalid or expired session, and mutations return 403 for an invalid CSRF token. If the pre-login CSRF token expires, fetch `/rest/v1/session` again and retry the login without clearing the form. Session-storage failures return 503 without clearing the cookie; if logout cannot be confirmed, retry it. The UI should navigate to login after a protected request returns 401.
+
+Browser management calls under `/rest/v1/` forward to the corresponding `/api/v1/` operations using the server-held session bearer. The provider applies its usual permissions and returns its normal responses. An authorised user can create an independent API token through token management; its once-only response is distinct from the session bearer and may be shown to the user. Do not log cookies, CSRF headers, passwords, verification codes or bearer credentials at the application or reverse proxy.
+
+The provider creates browser sessions internally after verifying credentials.
 
 Public signup is disabled by default. Set `signup_enabled = true` in the provider TOML to enable `POST /api/v1/accounts/signup`; configure SMTP and the existing verification and login URLs as well. Submit an email, a password and an optional `full_name`. Signup passwords require at least 12 characters, uppercase and lowercase letters, a digit and one of `!@#$%^&*()_-+=;:’"<>,.?/\`. A bundled dictionary rejects whole words after digits and punctuation are removed. Names may be empty or use alphabetic characters, spaces, apostrophes, hyphens and periods. Privileged administrator password operations retain their existing policy.
 
 Invalid input and duplicate addresses receive the same generic rejection. An accepted signup creates an unverified account without grants or a session and returns `verification_requested`; verification email is handed off without waiting for delivery. If the email does not arrive, a valid login attempt requests a replacement link. Disabled signup returns 403.
 
-Submit `{"email": "user@example.com", "password": "..."}` to `POST /api/v1/sessions/login`. If a verification link was followed, the UI can also submit its `verification_code` cookie value as `verification_code`; the password is verified before the one-time code is consumed. A successful response contains `access_token`, `refresh_token`, `account_token`, `access_expires_at`, `refresh_expires_at` and `must_change_password`. The UI handles the password-change flag; the provider does not restrict access based on it. Unknown or inactive accounts, incorrect passwords and invalid verification codes receive a generic 401.
+Submit `{"email": "user@example.com", "password": "..."}` to `POST /rest/v1/session/login` with the CSRF header. If a verification link was followed, include the `verification_code` cookie value as `verification_code`; the password is verified before the one-time code is consumed. The response includes `must_change_password`. Unknown or inactive accounts, incorrect passwords and invalid verification codes receive a generic 401.
 
 When the email is unverified and no code is supplied, correct credentials trigger a new verification email. A 202 response with `{"status": "verification_requested"}` indicates that verification was requested; it does not assert email delivery and no session is created. A replacement invalidates the previous link, and email delivery is handed off without waiting for SMTP.
-
-A session includes a session access token, refresh token and session-specific account token. Use the account token as the bearer for management API calls. Use the session access token as the bearer for `GET /api/v1/sessions/me` and `DELETE /api/v1/sessions/me`; submit the refresh token as `{"refresh_token": "..."}` to `POST /api/v1/sessions/refresh`. Refresh returns replacement credentials and revokes the previous session-specific account token. Reusing a consumed refresh token revokes the entire session, so clients must coordinate refresh attempts and sign in again after a failed or repeated refresh. Responses containing credentials use `Cache-Control: no-store`.
 
 Expired session records are cleaned up automatically; validity is checked on every request regardless of cleanup timing. User-generated account tokens retain their independent lifecycle. Never put credentials in URLs or logs.
 
@@ -66,10 +72,9 @@ The signup, login, session and recovery operations are:
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/api/v1/accounts/signup` | Create an unverified account when public signup is enabled |
-| `POST` | `/api/v1/sessions/login` | Authenticate a password and create a session after email verification |
-| `GET` | `/api/v1/sessions/me` | Inspect the current session and receive pending notifications |
-| `POST` | `/api/v1/sessions/refresh` | Rotate session credentials |
-| `DELETE` | `/api/v1/sessions/me` | Revoke the current session |
+| `POST` | `/rest/v1/session/login` | Authenticate a password and create a browser session |
+| `GET` | `/rest/v1/session` | Inspect the browser session and receive pending notifications |
+| `POST` | `/rest/v1/session/logout` | Revoke the browser session |
 | `GET` | `/rest/v1/email-verification/confirm` | Hand off a verification link to the login UI |
 | `POST` | `/api/v1/password-recovery` | Request password recovery |
 | `GET` | `/rest/v1/password-recovery/confirm` | Hand off a recovery link to the reset UI |
@@ -113,7 +118,7 @@ $ auth-guide server stop
 
 This reference implementation exposes a bearer-authentication decision endpoint and a separate HTTPS management API. Alternative providers can implement the same contracts without using this database, CLI, or internal code.
 
-The Guide authentication decision and account and token management operations require an account bearer token in an `Authorization: Bearer <token>` header. Signup, password login, verification hand-off and password recovery do not require a bearer token. Session inspection and logout require a session access bearer token; session refresh takes a refresh token in its JSON body.
+The Guide authentication decision and account and token management operations require an account bearer token in an `Authorization: Bearer <token>` header. Signup, password login, verification hand-off and password recovery do not require a bearer token. Browser session inspection and logout use the session cookie; logout also requires the CSRF header.
 
 Responses use JSON unless otherwise stated. UUID values are strings; timestamps are ISO 8601 strings. An `Account` response contains `id`, `email`, `email_verified`, `grants`, `created_at`, `expires_at`, `full_name`, and `must_change_password`. A `Token` response contains `id`, `account_id`, `label`, `scopes`, and `created_at`. Successful deletion returns `204 No Content`.
 
@@ -225,4 +230,4 @@ Configure `recovery_public_url` as an HTTPS URL on the provider at `/rest/v1/pas
 
 A recovery link transfers its code in a short-lived secure `recovery_code` cookie and redirects to the configured UI without consuming the code. Submit `code` and a new `password` to `POST /api/v1/password-recovery/complete`. New codes are one-time, expire after 60 minutes, and share one per-account slot with email-verification codes; the most recent request invalidates the previous code. Successful recovery verifies the current email, changes the password and revokes sessions without creating a new session.
 
-Self-service changes require the current password; authorised administrator resets do not. Authenticated password changes preserve the current session when it belongs to the affected account, and revoke the account's other sessions. Recovery revokes all sessions. Independently issued account tokens remain valid. Security emails are handed off without waiting for delivery and failures are logged without secrets; API responses do not report email delivery status. A preserved session receives a `password_changed` notification through `GET /api/v1/sessions/me`; notifications are handed off once and do not carry into a future session.
+Self-service changes require the current password; authorised administrator resets do not. Authenticated password changes preserve the current session when it belongs to the affected account, and revoke the account's other sessions. Recovery revokes all sessions. Independently issued account tokens remain valid. Security emails are handed off without waiting for delivery and failures are logged without secrets; API responses do not report email delivery status. A preserved session receives a `password_changed` notification through `GET /rest/v1/session`; notifications are handed off once and do not carry into a future session.

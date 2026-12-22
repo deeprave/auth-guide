@@ -24,7 +24,7 @@ from auth_guide.email_delivery import EmailDelivery, resolve_smtp_configuration
 from auth_guide.email_templates import EmailRenderer
 from auth_guide.endpoint_paths import EndpointPaths
 from auth_guide.management_api import create_management_application, create_management_server
-from auth_guide.secrets import PlatformSecretProvider, SecretProviderError
+from auth_guide.secrets import CSRF_SECRET_REFERENCE, PlatformSecretProvider, SecretProviderError
 from auth_guide.server.lifecycle import begin_runtime, end_runtime, mark_ready, paths_for
 from auth_guide.tls import CertificateAuthorityNotInitialisedError, LocalCertificateAuthority
 
@@ -170,9 +170,11 @@ class ProviderServerRuntime:
                         await store.start()
                         if await store.migration_required():
                             raise ServerRuntimeError("Account store migration is required")
+                        csrf_signing_key = await secrets.resolve(CSRF_SECRET_REFERENCE)
                         sessions = SessionService(
                             timedelta(seconds=getattr(configuration, "session_access_seconds", 86400)),
                             timedelta(seconds=getattr(configuration, "session_refresh_seconds", 129600)),
+                            timedelta(seconds=getattr(configuration, "browser_session_idle_seconds", 1800)),
                         )
                         cleanup_tasks.append(asyncio.create_task(sessions.run_cleanup()))
                         delivery = await create_email_delivery(
@@ -201,6 +203,7 @@ class ProviderServerRuntime:
                             api_prefix=route_paths.api_prefix,
                             browser_prefix=route_paths.browser_prefix,
                             api_version=route_paths.version,
+                            csrf_signing_key=csrf_signing_key,
                         )
                         application.state.email_delivery = delivery
                         application.state.email_verification = verification
