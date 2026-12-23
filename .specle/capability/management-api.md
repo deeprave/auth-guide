@@ -46,20 +46,25 @@ timezone with a 422 response identifying the timezone requirement.
 - **WHEN** account creation receives an ISO-8601 timestamp without a timezone
 - **THEN** the provider responds with 422 and identifies the missing timezone
 
-## Requirement: Session management operations
+## Requirement: Browser session management
 
-The HTTPS management API SHALL provide session inspection, refresh and logout.
-It SHALL return generic credential errors, avoid exposing credentials in URLs or
-errors, and set no-store on responses containing newly issued credentials. It
-SHALL NOT expose a public session-creation operation.
+The browser-facing HTTPS API SHALL provide session inspection, password login, notification acknowledgement and logout under `/rest/v1/session`. It SHALL use an opaque HttpOnly session cookie and keep the associated account bearer server-side. Browser sessions use sliding idle expiry and no refresh endpoint. Session inspection SHALL NOT consume notifications; acknowledgement SHALL be a CSRF-protected mutation. The former provider session login, refresh, inspection and logout operations SHALL NOT be exposed.
 
-### Scenario: A malformed refresh credential is supplied
-- **WHEN** a refresh credential has a non-string JSON type, even with other validation errors
-- **THEN** the API returns generic 401 without echoing the credential
+### Scenario: Browser session status is inspected
+- **WHEN** a browser inspects an active session
+- **THEN** the response describes its identity, grants, expiry and pending notifications without exposing the internal bearer or consuming notifications
 
-### Scenario: A refresh credential is used concurrently
-- **WHEN** the same refresh credential is presented concurrently
-- **THEN** at most one rotation succeeds and reuse revokes the session
+### Scenario: Browser logout succeeds
+- **WHEN** an authenticated browser submits a valid CSRF-protected logout
+- **THEN** the session and linked account token are revoked before the response clears the cookie
+
+## Requirement: Browser API forwarding
+
+The browser-facing REST boundary SHALL forward management operations using the session's server-held account bearer and preserve provider authorisation and application responses. It SHALL preserve encoded path and query boundaries and translate provider-local redirects to browser-facing locations. Browser session and forwarded responses, including errors and issued independent account tokens, SHALL use no-store.
+
+### Scenario: A browser creates an independent token
+- **WHEN** the provider authorises a browser token-creation request
+- **THEN** its normal one-time token issuance response reaches the browser with no-store
 
 ## Requirement: Account email verification state
 
@@ -81,11 +86,11 @@ The provider SHALL expose a safe unauthenticated HTTPS GET at `/rest/v1/email-ve
 
 ## Requirement: Password login
 
-The HTTPS management API SHALL accept account email and password at `POST /api/v1/sessions/login`. It SHALL authenticate an active account and verify its current email before internally creating a session. Successful login returns the session credentials, associated account token and advisory `must_change_password` Boolean without redirecting. Credential-bearing responses use no-store, and errors and logs do not expose passwords, verification codes or bearer credentials. Existing Guide authentication remains unchanged.
+The browser-facing HTTPS API SHALL accept account email and password at `POST /rest/v1/session/login`, protected by pre-login CSRF state. It SHALL authenticate an active account and verify its current email before internally creating a session. Successful login sets the opaque HttpOnly session cookie and returns the advisory `must_change_password` Boolean without exposing the internal account token. Responses use no-store, and errors and logs do not expose passwords, verification codes or bearer credentials. Existing Guide authentication remains unchanged.
 
 ### Scenario: Password login succeeds
 - **WHEN** an active account supplies valid credentials and its email is verified or a supplied account-bound verification code is valid
-- **THEN** the API returns session credentials, the associated account token and the password-change flag
+- **THEN** the browser receives the session cookie and password-change flag while the associated account token remains server-side
 
 ### Scenario: Verification email is needed
 - **WHEN** a correctly authenticated account remains active, has an unverified email and supplies no code
@@ -117,7 +122,7 @@ The HTTPS management API SHALL offer public signup when enabled in provider conf
 
 ## Requirement: Separate API descriptions and composed routes
 
-The provider SHALL publish `/api/openapi.json` for provider operations, including the fixed `POST /v1/authenticate` compatibility operation, and `/rest/openapi.json` for browser hand-offs. Each description SHALL reflect its domain's registered operations and security requirements. Interactive documentation and the old `/openapi.json` endpoint remain unavailable. Routes, schema locations and path-sensitive handling SHALL be derived from supplied namespace prefixes and API version, except for the fixed compatibility operation.
+The provider SHALL publish `/api/openapi.json` for provider operations, including the fixed `POST /v1/authenticate` compatibility operation, and `/rest/openapi.json` for browser hand-offs, session operations and forwarded management operations. Each description SHALL reflect its domain's registered operations and security requirements. Interactive documentation and the old `/openapi.json` endpoint remain unavailable. Routes, schema locations and path-sensitive handling SHALL be derived from supplied namespace prefixes and API version, except for the fixed compatibility operation.
 
 ### Scenario: An old operation is requested
 - **WHEN** a caller requests a legacy `/v1/...` operation other than `POST /v1/authenticate`

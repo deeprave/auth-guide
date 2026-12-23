@@ -13,6 +13,14 @@ The store SHALL create, list, update, and permanently remove complete account re
 - **WHEN** an administrator removes an account
 - **THEN** its record and grants are permanently deleted without retention
 
+## Requirement: Protected browser session bearer
+
+The encrypted account store SHALL persist a browser session's recoverable account API bearer in a dedicated session field, separate from application data and token verifiers. It SHALL remain available across provider restarts and SHALL NOT be exposed to the browser or diagnostics.
+
+### Scenario: A provider restarts
+- **WHEN** an unexpired browser session is restored from the encrypted store
+- **THEN** the provider can continue authorising its requests with the retained internal bearer
+
 ## Requirement: Account identity and validation
 
 An account SHALL have an immutable UUID4 identifier, unique syntax-valid email, validated recognised-grant set, UTC creation timestamp, and optional UTC expiry and full name. The store SHALL preserve local-part spelling, lowercase the domain, enforce case-insensitive uniqueness, reject an identifier over 254 octets, and validate email, expiry, and grants before persistence.

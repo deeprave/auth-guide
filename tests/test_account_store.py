@@ -3,7 +3,7 @@
 from base64 import b64encode
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from anyio import Path
@@ -39,6 +39,37 @@ class MemoryKeyring:
 
     def delete_password(self, service_name: str, username: str) -> None:
         del self.values[(service_name, username)]
+
+
+@pytest.mark.anyio
+async def test_browser_session_survives_encrypted_store_restart(tmp_path):
+    import httpx
+
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.management_api import create_management_application
+
+    keyring = MemoryKeyring()
+    async with PlatformSecretProvider("auth-guide", keyring) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        account = AccountRecord(email="member@example.com", grants=[])
+        await store.create_account(account, "a sufficiently long password")
+        issued = await SessionService().create_browser(account)
+        await store.aclose()
+    async with PlatformSecretProvider("auth-guide", keyring) as secrets:
+        async with AccountStore(tmp_path, secrets):
+            sessions = SessionService()
+            restored = await sessions.resolve_browser(issued.access_token)
+            assert restored is not None
+            assert restored.account_id == account.id
+            assert restored.browser_api_token == issued.account_token
+            app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="https://example.com"
+            ) as client:
+                client.cookies.set("__Host-session", issued.access_token)
+                response = await client.get("/rest/v1/accounts/me")
+                assert response.status_code == 200 and response.json()["id"] == str(account.id)
 
 
 @pytest.mark.anyio
@@ -617,7 +648,9 @@ async def test_expired_recovery_code_does_not_hash_password(tmp_path, monkeypatc
 async def test_password_change_preserves_current_session_and_notifies_ui(tmp_path):
     import httpx
 
+    from auth_guide.accounts.models import SessionNotificationRecord
     from auth_guide.accounts.sessions import SessionService
+    from auth_guide.browser_csrf import issue_csrf_token
     from auth_guide.management_api import create_management_application
 
     async with PlatformSecretProvider("session-notification", MemoryKeyring()) as secrets:
@@ -627,8 +660,8 @@ async def test_password_change_preserves_current_session_and_notifies_ui(tmp_pat
             account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN])
             await store.create_account(account, "original password")
             sessions = SessionService()
-            current, other = await sessions.create(account), await sessions.create(account)
-            app = create_management_application(store, sessions)
+            current, other = await sessions.create_browser(account), await sessions.create_browser(account)
+            app = create_management_application(store, sessions, csrf_signing_key="test-key")
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
@@ -637,17 +670,37 @@ async def test_password_change_preserves_current_session_and_notifies_ui(tmp_pat
                     headers={"Authorization": f"Bearer {current.account_token}"},
                     json={"current_password": ORIGINAL_CREDENTIAL, "password": REPLACEMENT_CREDENTIAL},
                 )
-                first = await client.get(
-                    "/api/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"}
+                other_notice = await SessionNotificationRecord.create(
+                    session_id=other.session_id, kind="password_changed"
                 )
-                second = await client.get(
-                    "/api/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"}
+                client.cookies.set("__Host-session", current.access_token)
+                first = await client.get("/rest/v1/session")
+                second = await client.get("/rest/v1/session")
+                notification_id = first.json()["notifications"][0]["id"]
+                newer = await SessionNotificationRecord.create(session_id=current.session_id, kind="password_changed")
+                acknowledgement = {
+                    "ids": [notification_id, str(other_notice.id), str(uuid4())],
+                }
+                forbidden = await client.post("/rest/v1/session/notifications/acknowledge", json=acknowledgement)
+                csrf = issue_csrf_token("test-key", current.access_token, "session")
+                client.cookies.set("__Host-csrf", csrf)
+                acknowledged = await client.post(
+                    "/rest/v1/session/notifications/acknowledge",
+                    json=acknowledgement,
+                    headers={"X-CSRF-Token": csrf},
                 )
+                remaining = await client.get("/rest/v1/session")
             await app.state.delivery_dispatcher.aclose()
             assert result.status_code == 200
-            assert first.status_code == 200
-            assert first.json()["notifications"] == [{"type": "password_changed"}]
-            assert second.json()["notifications"] == []
+            assert first.status_code == second.status_code == 200
+            expected = [
+                {"id": str(notification_id), "type": "password_changed"},
+            ]
+            assert first.json()["notifications"] == second.json()["notifications"] == expected
+            assert forbidden.status_code == 403
+            assert acknowledged.status_code == 204
+            assert remaining.json()["notifications"] == [{"id": str(newer.id), "type": "password_changed"}]
+            assert await SessionNotificationRecord.filter(id=other_notice.id).exists()
             assert await sessions.resolve_access(other.access_token) is None
         finally:
             await store.aclose()
@@ -719,8 +772,8 @@ async def test_admin_reset_own_account_preserves_only_current_session(tmp_path):
             account = AccountRecord(email="admin@example.com", grants=[Grant.GUIDE_ADMIN, Grant.ACCOUNTS_MANAGE])
             await store.create_account(account, "original password")
             sessions = SessionService()
-            current, other = await sessions.create(account), await sessions.create(account)
-            app = create_management_application(store, sessions)
+            current, other = await sessions.create_browser(account), await sessions.create_browser(account)
+            app = create_management_application(store, sessions, csrf_signing_key="test-key")
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
@@ -729,12 +782,13 @@ async def test_admin_reset_own_account_preserves_only_current_session(tmp_path):
                     headers={"Authorization": f"Bearer {current.account_token}"},
                     json={"password": REPLACEMENT_CREDENTIAL},
                 )
-                info = await client.get(
-                    "/api/v1/sessions/me", headers={"Authorization": f"Bearer {current.access_token}"}
-                )
+                client.cookies.set("__Host-session", current.access_token)
+                info = await client.get("/rest/v1/session")
             await app.state.delivery_dispatcher.aclose()
             assert response.status_code == 200
-            assert info.json()["notifications"] == [{"type": "password_changed"}]
+            notification = info.json()["notifications"][0]
+            assert notification["type"] == "password_changed"
+            assert UUID(notification["id"])
             assert await sessions.resolve_access(other.access_token) is None
         finally:
             await store.aclose()
@@ -849,7 +903,11 @@ async def test_signup_delivery_failure_can_be_retried_by_login(tmp_path):
             delivery = Delivery()
             verification = EmailVerificationService(delivery, "https://example.com/rest/v1/email-verification/confirm")
             app = create_management_application(
-                store, verification_service=verification, signup_enabled=True, signup_dictionary=set()
+                store,
+                verification_service=verification,
+                signup_enabled=True,
+                signup_dictionary=set(),
+                csrf_signing_key="test-key",
             )
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
@@ -858,8 +916,13 @@ async def test_signup_delivery_failure_can_be_retried_by_login(tmp_path):
                     "/api/v1/accounts/signup", json={"email": "member@example.com", "password": credential}
                 )
                 await app.state.delivery_dispatcher.aclose()
+                await client.get("/rest/v1/session")
+                csrf = client.cookies.get("__Host-csrf")
+                assert csrf
                 login = await client.post(
-                    "/api/v1/sessions/login", json={"email": "member@example.com", "password": credential}
+                    "/rest/v1/session/login",
+                    json={"email": "member@example.com", "password": credential},
+                    headers={"X-CSRF-Token": csrf},
                 )
                 await app.state.delivery_dispatcher.aclose()
             assert signup.status_code == 202 and login.status_code == 202

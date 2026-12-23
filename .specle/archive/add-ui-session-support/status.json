@@ -1,0 +1,34 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "change",
+  "status": "complete",
+  "created_at": 1797739258,
+  "activated_at": 1797739400,
+  "progress": {
+    "tasks_completed": 15,
+    "tasks_total": 15
+  },
+  "verification": {
+    "status": "pass"
+  },
+  "review": {
+    "status": "resolved",
+    "findings": 0
+  },
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/62",
+    "head_branch": "feature/add-ui-session-support",
+    "target_branch": "main",
+    "commit": "b31f95fce724c10f8c679e1861ad26f8180df059",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/62",
+      "head_branch": "feature/add-ui-session-support",
+      "target_branch": "main"
+    }
+  },
+  "relationships": [],
+  "dependencies": [],
+  "updated_at": 1797988910,
+  "revision_note": "Preserve encoded browser-prefix boundaries in forwarded paths.",
+  "archived_at": 1797989452
+}

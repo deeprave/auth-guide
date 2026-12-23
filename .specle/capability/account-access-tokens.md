@@ -7,13 +7,12 @@ Issue, delegate, list, label, and revoke opaque account-bound bearer tokens.
 ## Requirement: Opaque non-expiring tokens
 
 The provider SHALL issue `agt_`-prefixed opaque 256-bit bearers, persist only a
-SHA-256 verifier and non-secret metadata, and return the raw value only on
-creation. User-generated tokens SHALL not expire and remain valid until revoked or their owner
+SHA-256 verifier and non-secret metadata in the token record. User-generated token values are returned only on creation; a browser session's internal bearer is also retained in its dedicated encrypted session field and is not returned to the browser. User-generated tokens SHALL not expire and remain valid until revoked or their owner
 becomes inactive. Session-specific tokens SHALL follow their associated session lifecycle.
 
 ### Scenario: A token is issued
 - **WHEN** the provider creates an access token
-- **THEN** it persists no raw bearer and returns it exactly once
+- **THEN** the token record contains only its verifier and non-secret metadata; an independently issued raw bearer is returned exactly once
 
 ### Scenario: A token owner becomes inactive
 - **WHEN** a token's owning account becomes inactive
@@ -51,8 +50,7 @@ SHALL require `tokens:manage` before the provider resolves it.
 ## Requirement: Session-bound account tokens
 
 Session-specific account tokens SHALL use the account’s current grants and SHALL
-be rejected when their associated session is missing, expired or revoked. They
-rotate and revoke with the session; user-generated tokens remain independent.
+be rejected when their associated session is missing, expired or revoked. A browser session's token remains unchanged during that session and is revoked with it; user-generated tokens remain independent.
 
 ### Scenario: A session-bound token is used after session expiry
 - **WHEN** a session-specific account token is presented after its session ends

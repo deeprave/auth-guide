@@ -217,7 +217,7 @@ class EmailVerificationRecord(Model):
 
 
 class SessionRecord(Model):
-    """An account-bound session holding only credential verifiers."""
+    """An account-bound session with an optional protected browser bearer."""
 
     account_id: UUID
     account_token_id: UUID | None
@@ -228,9 +228,10 @@ class SessionRecord(Model):
         "accounts.AccountTokenRecord", related_name="session", null=True, on_delete=fields.SET_NULL
     )
     access_verifier = fields.CharField(max_length=64, unique=True)
-    refresh_verifier = fields.CharField(max_length=64, unique=True)
+    refresh_verifier = fields.CharField(max_length=64, unique=True, null=True)
+    browser_api_token = fields.CharField(max_length=255, null=True)
     access_expires_at = fields.DatetimeField()
-    refresh_expires_at = fields.DatetimeField()
+    refresh_expires_at = fields.DatetimeField(null=True)
     revoked = fields.BooleanField(default=False)
 
     class Meta:  # ty: ignore

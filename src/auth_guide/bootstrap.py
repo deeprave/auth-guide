@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,7 @@ from auth_guide.accounts import (
 )
 from auth_guide.accounts.models import normalise_account_email
 from auth_guide.provider import DEFAULT_NAMESPACE, validate_namespace
-from auth_guide.secrets import PlatformSecretProvider
+from auth_guide.secrets import CSRF_SECRET_REFERENCE, PlatformSecretProvider
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,11 +46,20 @@ async def initialise_provider(
     async with PlatformSecretProvider(namespace) as secrets_provider:
         store = AccountStore(config_dir, secrets_provider)
         initialised = False
+        csrf_created = False
         try:
             if remove_orphan_key:
                 await store.remove_orphan_database_key()
             await store.initialise()
             initialised = True
+            creation = asyncio.create_task(secrets_provider.create(CSRF_SECRET_REFERENCE, secrets.token_urlsafe(32)))
+            try:
+                await asyncio.shield(creation)
+            except asyncio.CancelledError:
+                await creation
+                csrf_created = True
+                raise
+            csrf_created = True
             password = _generate_initial_password()
             account = AccountRecord(
                 email=email_values["email"],
@@ -66,8 +76,12 @@ async def initialise_provider(
             )
             return InitialProviderCredentials(password=password, token=issued_token.raw_value)
         except BaseException:
-            if initialised:
-                await store.rollback_initialisation()
+            try:
+                if csrf_created:
+                    await secrets_provider.delete(CSRF_SECRET_REFERENCE)
+            finally:
+                if initialised:
+                    await store.rollback_initialisation()
             raise
         finally:
             await store.aclose()

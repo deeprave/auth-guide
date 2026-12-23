@@ -10,16 +10,28 @@ from auth_guide.management_api import create_management_application
 
 
 @pytest.mark.anyio
+async def test_obsolete_provider_session_routes_are_not_exposed() -> None:
+    application = create_management_application()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=application), base_url="https://example.test"
+    ) as client:
+        for route in ("/api/v1/sessions/login", "/api/v1/sessions/refresh"):
+            assert (await client.post(route, json={})).status_code == 404
+        assert (await client.get("/api/v1/sessions/me")).status_code == 404
+        assert (await client.delete("/api/v1/sessions/me")).status_code == 404
+        schema = (await client.get("/api/openapi.json")).json()
+    assert "/api/v1/sessions/login" not in schema["paths"]
+    assert "/api/v1/sessions/refresh" not in schema["paths"]
+    assert "/api/v1/sessions/me" not in schema["paths"]
+
+
+@pytest.mark.anyio
 async def test_existing_operations_move_into_distinct_domains() -> None:
     """Every existing operation has its new location and only Guide retains its old route."""
     provider = {
         ("POST", "/authenticate"),
         ("POST", "/password-recovery"),
         ("POST", "/password-recovery/complete"),
-        ("POST", "/sessions/login"),
-        ("GET", "/sessions/me"),
-        ("POST", "/sessions/refresh"),
-        ("DELETE", "/sessions/me"),
         ("GET", "/accounts/me"),
         ("PATCH", "/accounts/me"),
         ("POST", "/accounts/me/password"),
@@ -39,7 +51,14 @@ async def test_existing_operations_move_into_distinct_domains() -> None:
         ("PATCH", "/tokens/{token_id}"),
         ("DELETE", "/tokens/{token_id}"),
     }
-    browser = {("GET", "/email-verification/confirm"), ("GET", "/password-recovery/confirm")}
+    browser = {
+        ("GET", "/email-verification/confirm"),
+        ("GET", "/password-recovery/confirm"),
+        ("GET", "/session"),
+        ("POST", "/session/login"),
+        ("POST", "/session/logout"),
+        ("POST", "/session/notifications/acknowledge"),
+    }
     application = create_management_application()
     actual = {
         (method.upper(), path) for path, operations in application.openapi()["paths"].items() for method in operations
@@ -82,15 +101,9 @@ async def test_invalid_credentials_are_redacted_for_composed_routes(api_prefix: 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=application), base_url="https://example.test"
     ) as client:
-        login = await client.post(
-            f"{api_prefix}/{version}/sessions/login", json={"email": marker, "password": [marker]}
-        )
-        refresh = await client.post(f"{api_prefix}/{version}/sessions/refresh", json={"refresh_token": [marker]})
         recovery = await client.post(f"{api_prefix}/{version}/password-recovery/complete", json={"code": marker})
-    assert login.status_code == 422 and login.json() == {"detail": "Invalid login request"}
-    assert refresh.status_code == 401 and refresh.json() == {"detail": "Session is invalid"}
     assert recovery.status_code == 422 and recovery.json() == {"detail": "Invalid recovery request"}
-    assert marker not in login.text + refresh.text + recovery.text
+    assert marker not in recovery.text
 
 
 @pytest.mark.anyio
