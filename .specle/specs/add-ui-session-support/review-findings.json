@@ -44,6 +44,52 @@
       "review_phase": "database-time-follow-up",
       "implementation_revision": "sha256:eeecdb45807f76626290a7de91c8d37a80de343e05695c1c745a914e5a16c0ce",
       "outcome": "approve"
+    },
+    {
+      "id": "independent-review-pr62-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797916876,
+      "review_phase": "committed-pr-review",
+      "implementation_revision": "sha256:b79c8e62dadd0128b087567d65413707a26a9876933030a6288fab1a33f61590",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "sonarqube-pr62-AaKcKuLDeAohM_m4UubH",
+      "system": "sonarqube-cloud",
+      "kind": "security-issue",
+      "url": "https://sonarcloud.io/project/issues?id=deeprave_auth-guide&pullRequest=62&open=AaKcKuLDeAohM_m4UubH",
+      "reviewed_at": 1797917266,
+      "review_phase": "pr-review",
+      "implementation_revision": "4aa149e90ac58709d07daa59792f7298f3850044",
+      "analysis_id": "edec8c1c-0585-4f66-aff9-bee8c645bd8d"
+    },
+    {
+      "id": "independent-review-pr62-fixes-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797918444,
+      "review_phase": "accepted-finding-follow-up",
+      "implementation_revision": "sha256:0f05ce221c4dfd893661f25588432e20c1cfc94e13075843cd260a11c1a6d876",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-pr62-revision-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797987631,
+      "review_phase": "accepted-finding-follow-up",
+      "implementation_revision": "sha256:486034de2ec6ab36bbf65a42488f600f8ebb21d9eab7235aeff2dd58ae7f01c4",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-pr62-final",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1797987814,
+      "review_phase": "accepted-finding-follow-up",
+      "implementation_revision": "sha256:00965d03c894835e0837be0afd0b2f051a9a6699a60fa783afdce584cee55c38",
+      "outcome": "approve"
     }
   ],
   "items": [
@@ -151,6 +197,141 @@
         "target": "add-ui-session-support"
       },
       "outcome": "Browser session issuance, atomic renewal, linked token expiry and cleanup use the SQLite database clock; deterministic clock-disagreement and delayed-check tests pass."
+    },
+    {
+      "id": "PR62-1",
+      "source_id": "independent-review-pr62-1",
+      "severity": "P2",
+      "description": "Forwarded sensitive browser responses remain cacheable.",
+      "evidence": [
+        "src/auth_guide/management_api.py:255",
+        "src/auth_guide/management_api.py:1051",
+        "src/auth_guide/management_api.py:1063"
+      ],
+      "analysis": "No-store applies only to session entry points; forwarded account details and independently issued bearer tokens retain cacheable provider responses.",
+      "recommendation": "Apply Cache-Control: no-store uniformly to session and forwarded browser responses, including errors and token issuance, and add observable HTTP coverage.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted applying no-store coverage to all sensitive browser responses.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      }
+    },
+    {
+      "id": "PR62-2",
+      "source_id": "independent-review-pr62-1",
+      "severity": "P3",
+      "description": "Cookie-authenticated session inspection destructively consumes security notifications without CSRF protection.",
+      "evidence": [
+        "src/auth_guide/management_api.py:892",
+        "src/auth_guide/management_api.py:908",
+        "src/auth_guide/accounts/sessions.py:304",
+        "src/auth_guide/accounts/sessions.py:314",
+        "tests/test_account_store.py:677"
+      ],
+      "analysis": "Session inspection deletes returned notifications; a cross-site top-level GET carrying a SameSite=Lax session cookie can consume a password-change warning without presenting it to the UI.",
+      "recommendation": "Make session inspection non-mutating and move notification acknowledgement to an explicit CSRF-protected mutation, with regression coverage.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User explicitly accepted all three current findings.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      }
+    },
+    {
+      "id": "SQ-1",
+      "source_id": "sonarqube-pr62-AaKcKuLDeAohM_m4UubH",
+      "severity": "P2",
+      "description": "Browser forwarding treats decoded path characters as provider URL syntax.",
+      "evidence": [
+        "src/auth_guide/management_api.py:1025",
+        "src/auth_guide/management_api.py:1031"
+      ],
+      "analysis": "Encoded question marks can become provider query delimiters and encoded fragments can discard the original query. Tested encoded dot segments remained within the provider namespace; the in-process transport uses a fixed host and provider authorisation still applies. No permission bypass was established.",
+      "recommendation": "Construct the provider URL with path-safe encoding and its query separately; cover encoded question marks, fragments, percent signs and dot segments while retaining provider authorisation.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User explicitly accepted all three findings and identified this as a bug with potential data-injection risk.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      }
+    },
+    {
+      "id": "PR62-F1",
+      "source_id": "independent-review-pr62-fixes-1",
+      "severity": "P3",
+      "description": "Unhandled browser 500 responses bypass no-store.",
+      "evidence": [
+        "src/auth_guide/management_api.py:260",
+        "tests/test_password_login.py:199"
+      ],
+      "analysis": "The caching middleware runs after call_next returns, so Starlette's outer ServerErrorMiddleware handles uncaught exceptions without applying the header; existing coverage exercises only a handled 403.",
+      "recommendation": "Apply no-store to browser paths in the outer 500 handler and cover unhandled session and forwarded-operation failures with raise_app_exceptions=False.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted applying no-store to uncaught browser errors and adding regression coverage.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      }
+    },
+    {
+      "id": "PR62-F2",
+      "source_id": "independent-review-pr62-fixes-1",
+      "severity": "P4",
+      "description": "The acknowledgement test does not create a notification after inspection.",
+      "evidence": [
+        "tests/test_account_store.py:673",
+        "tests/test_account_store.py:678"
+      ],
+      "analysis": "The record named newer is created before both inspections, leaving the documented post-inspection timing requirement without direct regression coverage.",
+      "recommendation": "Create newer after inspection and before acknowledgement while retaining the assertion that only it remains.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted correcting the test to create the notification after inspection.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      }
+    },
+    {
+      "id": "PR62-F3",
+      "source_id": "independent-review-pr62-revision-2",
+      "severity": "P3",
+      "description": "Encoded browser prefixes are forwarded to the wrong provider path.",
+      "evidence": [
+        "src/auth_guide/management_api.py:1066"
+      ],
+      "analysis": "The raw path is sliced using the byte length of the decoded browser prefix. An encoded equivalent such as /%72est/v1/accounts/me reaches the same browser route but forwards to a different provider path; the normal path returns 200 while the encoded equivalent returns 404.",
+      "recommendation": "Determine the browser-prefix boundary in the raw path, or explicitly reject encoded prefixes, and cover the behaviour with a regression test.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted fixing the encoded browser-prefix boundary and adding a regression test.",
+      "dispatch": {
+        "state": "pending",
+        "workflow": "revise",
+        "execution": "local",
+        "target": "add-ui-session-support"
+      }
     }
   ],
   "resolutions": [

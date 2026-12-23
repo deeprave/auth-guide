@@ -1,7 +1,7 @@
 """Behaviour tests for provider session lifecycle."""
 
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from tortoise import Tortoise
@@ -350,6 +350,81 @@ async def test_browser_forwarding_preserves_query_and_mutation_with_alternate_na
 
 
 @pytest.mark.anyio
+async def test_browser_forwarding_preserves_encoded_path_and_raw_query_boundaries():
+    import httpx
+    from fastapi import Request
+
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.management_api import create_management_application
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="browser@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    app = create_management_application(session_service=sessions)
+
+    @app.get("/api/v1/probe/{value:path}")
+    async def forwarded_components(request: Request):
+        return {
+            "raw_path": request.scope["raw_path"].decode("ascii"),
+            "query": request.scope["query_string"].decode("ascii"),
+            "authorised": request.headers.get("authorization") == f"Bearer {issued.account_token}",
+        }
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        response = await client.get("/rest/v1/probe/encoded%3F/query%23fragment%25literal?kept=one%3Ftwo")
+        dot_segment = await client.get("/rest/v1/probe/%2E%2E/ignored")
+    assert response.status_code == 200
+    assert response.json() == {
+        "raw_path": "/api/v1/probe/encoded%3F/query%23fragment%25literal",
+        "query": "kept=one%3Ftwo",
+        "authorised": True,
+    }
+    assert dot_segment.status_code == 404
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("api_prefix", "browser_prefix", "version", "encoded_prefix"),
+    [
+        ("/api", "/rest", "v1", "/%72est/v1"),
+        ("/api", "/rest", "v1", "/rest%2Fv1"),
+        ("/provider", "/browser", "v9", "/%62rowser/v9"),
+    ],
+)
+async def test_browser_forwarding_handles_encoded_prefix(api_prefix, browser_prefix, version, encoded_prefix):
+    import httpx
+    from fastapi import Request
+
+    from auth_guide.accounts.sessions import SessionService
+    from auth_guide.management_api import create_management_application
+
+    account = await AccountRecord.create(
+        id=uuid4(), email="encoded-prefix@example.com", grants=[], password_hash=PASSWORD_HASH
+    )
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    app = create_management_application(
+        session_service=sessions, api_prefix=api_prefix, browser_prefix=browser_prefix, api_version=version
+    )
+
+    @app.get(f"{api_prefix}/{version}/probe/{{value:path}}")
+    async def encoded_prefix_components(request: Request):
+        return {
+            "raw_path": request.scope["raw_path"].decode("ascii"),
+            "query": request.scope["query_string"].decode("ascii"),
+        }
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        response = await client.get(f"{encoded_prefix}/probe/encoded%3F%23%25?kept=one%3Ftwo")
+    assert response.status_code == 200
+    assert response.json() == {"raw_path": f"{api_prefix}/{version}/probe/encoded%3F%23%25", "query": "kept=one%3Ftwo"}
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("api_prefix", "browser_prefix", "version"), [("/api", "/rest", "v1"), ("/provider", "/browser", "v9")]
 )
@@ -399,6 +474,9 @@ async def test_browser_schema_keeps_public_handoffs_and_describes_forwarded_oper
     assert schema["paths"]["/browser/v9/accounts/me"]["get"]["security"] == [{"BrowserSession": []}]
     assert schema["paths"]["/browser/v9/session/login"]["post"]["security"] == [{"BrowserCSRF": []}]
     assert schema["paths"]["/browser/v9/session/logout"]["post"]["security"] == [
+        {"BrowserSession": [], "BrowserCSRF": []}
+    ]
+    assert schema["paths"]["/browser/v9/session/notifications/acknowledge"]["post"]["security"] == [
         {"BrowserSession": [], "BrowserCSRF": []}
     ]
     assert "/provider/v9/accounts/me" not in schema["paths"]
@@ -795,7 +873,7 @@ async def test_revoke_all_preserves_only_session_for_presented_account_token():
 
 
 @pytest.mark.anyio
-async def test_preserved_session_notifications_are_handed_off_once():
+async def test_preserved_session_notifications_require_acknowledgement():
     from auth_guide.accounts.sessions import SessionService
     from auth_guide.accounts.tokens import resolve_account_token
 
@@ -807,13 +885,16 @@ async def test_preserved_session_notifications_are_handed_off_once():
     await service.revoke_all(account, preserve_token_id=token.id, notify_preserved=True)
     session = await service.resolve_access(current.access_token)
     assert session is not None
-    assert await service.take_notifications(session) == [{"type": "password_changed"}]
-    assert await service.take_notifications(session) == []
+    notifications = await service.list_notifications(session)
+    assert len(notifications) == 1 and notifications[0]["type"] == "password_changed"
+    assert await service.list_notifications(session) == notifications
+    await service.acknowledge_notifications(session, [UUID(notifications[0]["id"])])
+    assert await service.list_notifications(session) == []
     await service.revoke(session)
     new_session = await service.create(account)
     new_record = await service.resolve_access(new_session.access_token)
     assert new_record is not None
-    assert await service.take_notifications(new_record) == []
+    assert await service.list_notifications(new_record) == []
 
 
 @pytest.mark.anyio

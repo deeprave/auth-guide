@@ -301,8 +301,8 @@ class SessionService:
             if session.account_token_id:
                 await AccountTokenRecord.filter(id=session.account_token_id).using_db(connection).delete()
 
-    async def take_notifications(self, session: SessionRecord) -> list[dict[str, str]]:
-        """Hand off pending notifications for the live session once."""
+    async def list_notifications(self, session: SessionRecord) -> list[dict[str, str]]:
+        """List pending notifications without consuming them."""
         async with in_transaction() as connection:
             current = await SessionRecord.filter(id=session.id, revoked=False).using_db(connection).first()
             if current is None:
@@ -312,9 +312,18 @@ class SessionService:
                 .using_db(connection)
                 .order_by("created_at")
             )
-            result = [{"type": record.kind} for record in records]
-            await SessionNotificationRecord.filter(session_id=current.id).using_db(connection).delete()
-            return result
+            return [{"id": str(record.id), "type": record.kind} for record in records]
+
+    async def acknowledge_notifications(self, session: SessionRecord, notification_ids: list[UUID]) -> None:
+        """Delete only acknowledged notifications owned by the live session."""
+        async with in_transaction() as connection:
+            current = await SessionRecord.filter(id=session.id, revoked=False).using_db(connection).first()
+            if current is not None:
+                await (
+                    SessionNotificationRecord.filter(session_id=current.id, id__in=notification_ids)
+                    .using_db(connection)
+                    .delete()
+                )
 
     async def cleanup(self) -> None:
         now = datetime.now(timezone.utc)

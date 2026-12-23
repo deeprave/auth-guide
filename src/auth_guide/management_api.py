@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, 
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -45,6 +45,29 @@ from auth_guide.endpoint_paths import (
     EndpointPaths,
 )
 from auth_guide.tls import LocalCertificateAuthority
+
+
+async def _raw_path_suffix(raw_path: bytes, prefix: str) -> bytes | None:
+    """Return the encoded suffix following a decoded route prefix."""
+    index = 0
+    hexadecimal = b"0123456789abcdefABCDEF"
+    for expected in prefix.encode("utf-8"):
+        if index >= len(raw_path):
+            return None
+        actual = raw_path[index]
+        if (
+            actual == ord("%")
+            and index + 2 < len(raw_path)
+            and raw_path[index + 1] in hexadecimal
+            and raw_path[index + 2] in hexadecimal
+        ):
+            actual = int(raw_path[index + 1 : index + 3], 16)
+            index += 3
+        else:
+            index += 1
+        if actual != expected:
+            return None
+    return raw_path[index:]
 
 
 class AccountResponse(BaseModel):
@@ -99,6 +122,12 @@ class PasswordLoginRequest(RequestModel):
     email: str
     password: str
     verification_code: str | None = None
+
+
+class NotificationAcknowledgementRequest(RequestModel):
+    """Acknowledge notification identifiers returned by session inspection."""
+
+    ids: list[UUID]
 
 
 class TokenCreationRequest(RequestModel):
@@ -254,13 +283,16 @@ def create_management_application(
     @application.middleware("http")
     async def prevent_session_response_caching(request: Request, call_next):
         response = await call_next(request)
-        if request.url.path in {
-            f"{paths.browser}/session",
-            f"{paths.browser}/session/login",
-            f"{paths.browser}/session/logout",
-        }:
+        if request.url.path == paths.browser or request.url.path.startswith(f"{paths.browser}/"):
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    @application.exception_handler(Exception)
+    async def handle_unexpected_error(request: Request, _exc: Exception) -> Response:
+        headers = {}
+        if request.url.path == paths.browser or request.url.path.startswith(f"{paths.browser}/"):
+            headers["Cache-Control"] = "no-store"
+        return PlainTextResponse("Internal Server Error", status_code=500, headers=headers)
 
     @application.exception_handler(RequestValidationError)
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> Response:
@@ -912,7 +944,7 @@ def create_management_application(
                 response.delete_cookie("__Host-session", secure=True, httponly=True, samesite="lax", path="/")
             return {"authenticated": False}
         try:
-            notifications = await sessions.take_notifications(session)
+            notifications = await sessions.list_notifications(session)
         except (OperationalError, DBConnectionError, OSError):
             raise HTTPException(status_code=503, detail="Session storage is unavailable") from None
         response.set_cookie(
@@ -931,6 +963,35 @@ def create_management_application(
             "notifications": notifications,
             "access_expires_at": session.access_expires_at,
         }
+
+    @browser_router.post("/session/notifications/acknowledge", status_code=204)
+    async def acknowledge_browser_notifications(
+        request: Request, response: Response, payload: NotificationAcknowledgementRequest
+    ) -> Response:
+        credential = request.cookies.get("__Host-session", "")
+        session = await resolve_browser_session(credential) if credential else None
+        if session is None:
+            invalid = JSONResponse(status_code=401, content={"detail": "Session is invalid"})
+            if credential:
+                invalid.delete_cookie("__Host-session", secure=True, httponly=True, samesite="lax", path="/")
+            return invalid
+        if check_browser_csrf(request, credential, "session") != "valid":
+            raise HTTPException(status_code=403, detail="Invalid CSRF token")
+        try:
+            await sessions.acknowledge_notifications(session, payload.ids)
+        except (OperationalError, DBConnectionError, OSError):
+            raise HTTPException(status_code=503, detail="Session storage is unavailable") from None
+        response.set_cookie(
+            "__Host-session",
+            credential,
+            max_age=int(sessions.browser_idle_lifetime.total_seconds()),
+            secure=True,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        response.status_code = 204
+        return response
 
     @browser_router.post(
         "/session/login",
@@ -1022,9 +1083,20 @@ def create_management_application(
         )
         headers = [(key, value) for key, value in request.headers.items() if key.lower() not in blocked]
         headers.append(("Authorization", f"Bearer {session.browser_api_token}"))
-        target = f"{paths.api}/{provider_path}"
-        if request.url.query:
-            target += f"?{request.url.query}"
+        raw_path = request.scope.get("raw_path")
+        if raw_path is None:
+            raw_path = quote(request.url.path, safe="/").encode("ascii")
+        root_path = request.scope.get("root_path", "").rstrip("/")
+        suffix = await _raw_path_suffix(raw_path, root_path + paths.browser)
+        if suffix is None and root_path:
+            suffix = await _raw_path_suffix(raw_path, paths.browser)
+        if suffix is None:
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        provider_path_bytes = quote(paths.api, safe="/").encode("ascii") + suffix
+        query_string = request.scope.get("query_string", b"")
+        if query_string:
+            provider_path_bytes += b"?" + query_string
+        target = httpx.URL("https://provider", raw_path=provider_path_bytes)
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=application), base_url="https://provider"
         ) as client:
@@ -1107,6 +1179,9 @@ def create_management_application(
         )
         document["paths"][f"{paths.browser}/session/login"]["post"]["security"] = [{"BrowserCSRF": []}]
         document["paths"][f"{paths.browser}/session/logout"]["post"]["security"] = [
+            {"BrowserSession": [], "BrowserCSRF": []}
+        ]
+        document["paths"][f"{paths.browser}/session/notifications/acknowledge"]["post"]["security"] = [
             {"BrowserSession": [], "BrowserCSRF": []}
         ]
         for provider_path, operations in provider["paths"].items():

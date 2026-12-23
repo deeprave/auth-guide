@@ -61,6 +61,7 @@ restore_record_factory
 _.dependencies
 _.database
 _.handle_validation_error
+_.handle_unexpected_error
 _.create_secret
 _.set_secret
 _.delete_secret
@@ -75,7 +76,10 @@ _.provider_openapi
 _.browser_openapi
 _.prevent_session_response_caching
 _.browser_session
+_.acknowledge_browser_notifications
 _.browser_logout
 _.forward_browser_request
 _.raw_headers
 _.external_redirect
+_.encoded_prefix_components
+_.forwarded_components

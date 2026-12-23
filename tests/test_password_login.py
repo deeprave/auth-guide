@@ -191,12 +191,19 @@ async def test_browser_session_status_and_logout_require_session_bound_csrf(data
         assert status.json()["authenticated"] is True
         assert status.json()["account_id"] == str(session.account_id)
         assert bearer not in status.text
+        assert status.headers["cache-control"] == "no-store"
+        account = await client.get("/rest/v1/accounts/me")
+        assert account.status_code == 200
+        assert account.headers["cache-control"] == "no-store"
         token_request = {"label": "independent", "scopes": []}
-        assert (await client.post("/rest/v1/tokens", json=token_request)).status_code == 403
+        rejected = await client.post("/rest/v1/tokens", json=token_request)
+        assert rejected.status_code == 403
+        assert rejected.headers["cache-control"] == "no-store"
         session_csrf = client.cookies.get("__Host-csrf")
         assert session_csrf
         minted = await client.post("/rest/v1/tokens", json=token_request, headers={"X-CSRF-Token": session_csrf})
         assert minted.status_code == 201
+        assert minted.headers["cache-control"] == "no-store"
         assert minted.json()["token"].startswith("agt_") and minted.json()["token"] != bearer
         assert (
             await client.post("/rest/v1/session/logout", headers={"X-CSRF-Token": prelogin_csrf})
@@ -207,6 +214,33 @@ async def test_browser_session_status_and_logout_require_session_bound_csrf(data
         assert logged_out.status_code == 204 and not logged_out.content
         assert await resolve_account_token(bearer) is None
         assert (await client.get("/rest/v1/session")).json() == {"authenticated": False}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("browser_path", ["/rest/v1/session", "/rest/v1/raised-error"])
+async def test_unhandled_browser_error_is_not_cached(database, monkeypatch, browser_path):
+    from auth_guide.accounts.sessions import SessionService
+
+    account = await AccountRecord.create(email="active@example.com", password_hash=PASSWORD_HASH, grants=[])
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    app = create_management_application(session_service=sessions)
+
+    async def fail_notifications(_session):
+        raise RuntimeError("private storage details")
+
+    async def fail_route():
+        raise RuntimeError("private storage details")
+
+    monkeypatch.setattr(sessions, "list_notifications", fail_notifications)
+    app.add_api_route("/api/v1/raised-error", fail_route, methods=["GET"])
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="https://example.com") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        response = await client.get(browser_path)
+    assert response.status_code == 500
+    assert response.headers["cache-control"] == "no-store"
+    assert "private storage details" not in response.text
 
 
 @pytest.mark.anyio
@@ -292,7 +326,7 @@ async def test_session_status_notification_storage_failure_returns_503(database,
     async def unavailable(session):
         raise OperationalError("database unavailable")
 
-    monkeypatch.setattr(sessions, "take_notifications", unavailable)
+    monkeypatch.setattr(sessions, "list_notifications", unavailable)
     app = create_management_application(session_service=sessions)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         client.cookies.set("__Host-session", issued.access_token)

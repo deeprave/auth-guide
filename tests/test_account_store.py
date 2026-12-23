@@ -3,7 +3,7 @@
 from base64 import b64encode
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from anyio import Path
@@ -648,7 +648,9 @@ async def test_expired_recovery_code_does_not_hash_password(tmp_path, monkeypatc
 async def test_password_change_preserves_current_session_and_notifies_ui(tmp_path):
     import httpx
 
+    from auth_guide.accounts.models import SessionNotificationRecord
     from auth_guide.accounts.sessions import SessionService
+    from auth_guide.browser_csrf import issue_csrf_token
     from auth_guide.management_api import create_management_application
 
     async with PlatformSecretProvider("session-notification", MemoryKeyring()) as secrets:
@@ -668,14 +670,37 @@ async def test_password_change_preserves_current_session_and_notifies_ui(tmp_pat
                     headers={"Authorization": f"Bearer {current.account_token}"},
                     json={"current_password": ORIGINAL_CREDENTIAL, "password": REPLACEMENT_CREDENTIAL},
                 )
+                other_notice = await SessionNotificationRecord.create(
+                    session_id=other.session_id, kind="password_changed"
+                )
                 client.cookies.set("__Host-session", current.access_token)
                 first = await client.get("/rest/v1/session")
                 second = await client.get("/rest/v1/session")
+                notification_id = first.json()["notifications"][0]["id"]
+                newer = await SessionNotificationRecord.create(session_id=current.session_id, kind="password_changed")
+                acknowledgement = {
+                    "ids": [notification_id, str(other_notice.id), str(uuid4())],
+                }
+                forbidden = await client.post("/rest/v1/session/notifications/acknowledge", json=acknowledgement)
+                csrf = issue_csrf_token("test-key", current.access_token, "session")
+                client.cookies.set("__Host-csrf", csrf)
+                acknowledged = await client.post(
+                    "/rest/v1/session/notifications/acknowledge",
+                    json=acknowledgement,
+                    headers={"X-CSRF-Token": csrf},
+                )
+                remaining = await client.get("/rest/v1/session")
             await app.state.delivery_dispatcher.aclose()
             assert result.status_code == 200
-            assert first.status_code == 200
-            assert first.json()["notifications"] == [{"type": "password_changed"}]
-            assert second.json()["notifications"] == []
+            assert first.status_code == second.status_code == 200
+            expected = [
+                {"id": str(notification_id), "type": "password_changed"},
+            ]
+            assert first.json()["notifications"] == second.json()["notifications"] == expected
+            assert forbidden.status_code == 403
+            assert acknowledged.status_code == 204
+            assert remaining.json()["notifications"] == [{"id": str(newer.id), "type": "password_changed"}]
+            assert await SessionNotificationRecord.filter(id=other_notice.id).exists()
             assert await sessions.resolve_access(other.access_token) is None
         finally:
             await store.aclose()
@@ -761,7 +786,9 @@ async def test_admin_reset_own_account_preserves_only_current_session(tmp_path):
                 info = await client.get("/rest/v1/session")
             await app.state.delivery_dispatcher.aclose()
             assert response.status_code == 200
-            assert info.json()["notifications"] == [{"type": "password_changed"}]
+            notification = info.json()["notifications"][0]
+            assert notification["type"] == "password_changed"
+            assert UUID(notification["id"])
             assert await sessions.resolve_access(other.access_token) is None
         finally:
             await store.aclose()

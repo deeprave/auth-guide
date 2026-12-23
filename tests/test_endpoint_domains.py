@@ -57,6 +57,7 @@ async def test_existing_operations_move_into_distinct_domains() -> None:
         ("GET", "/session"),
         ("POST", "/session/login"),
         ("POST", "/session/logout"),
+        ("POST", "/session/notifications/acknowledge"),
     }
     application = create_management_application()
     actual = {

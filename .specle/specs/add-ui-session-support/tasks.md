@@ -36,3 +36,19 @@ Each slice starts with observable-behaviour tests, followed by implementation. R
   - [x] 10.1 Add deterministic tests for database-time issuance, renewal, expiry, linked token authorisation and cleanup, including a request delayed before its database check; do not sleep or depend on timing windows.
   - [x] 10.2 Implement the database-time expiry and atomic renewal using the supported SQLCipher/Tortoise boundary; preserve correct timestamp representation and return the stored expiry.
   - [x] 10.3 Run the relevant project checks and reconcile verification evidence.
+- [x] 11. Prevent caching of all browser responses.
+  - [x] 11.1 Test no-store on successful, handled-error and unhandled-error session and forwarded responses, including account data and independent token issuance.
+  - [x] 11.2 Apply uniform no-store handling at the browser boundary and generic 500 handler, and update browser contract documentation as needed.
+- [x] 12. Make notification inspection non-mutating.
+  - [x] 12.1 Test repeated inspection, CSRF-protected UUID acknowledgement, session isolation and preservation of notifications created after an inspection response.
+  - [x] 12.2 Add the acknowledgement route and transactional session-scoped read and acknowledgement operations; update schemas and documentation.
+- [x] 13. Preserve forwarding URL component boundaries.
+  - [x] 13.1 Test encoded question marks, fragments, percent signs and dot segments together with separate raw queries and provider authorisation.
+  - [x] 13.2 Construct forwarding targets from encoded path data and the raw query without reparsing path characters as URL syntax.
+- [x] 14. Verify the accepted review revisions.
+  - [x] 14.1 Run focused and broader foreground pytest, Ruff, ty, Bandit and package build, plus configured pre-commit checks as applicable.
+  - [x] 14.2 Reconcile the capability proposal and verification evidence.
+- [x] 15. Preserve encoded browser prefixes during forwarding.
+  - [x] 15.1 Add behavioural coverage for percent-encoded browser prefixes with preserved encoded suffixes and queries, including alternate supplied namespaces.
+  - [x] 15.2 Determine the prefix boundary in the raw path and forward the remaining bytes without reinterpreting path and query data.
+  - [x] 15.3 Run applicable project checks and re-verify the change.
