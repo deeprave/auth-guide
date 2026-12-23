@@ -215,11 +215,12 @@
       "route": "revise",
       "rationale": "User accepted applying no-store coverage to all sensitive browser responses.",
       "dispatch": {
-        "state": "pending",
+        "state": "complete",
         "workflow": "revise",
         "execution": "local",
         "target": "add-ui-session-support"
-      }
+      },
+      "outcome": "Browser responses use no-store, including forwarded responses and errors."
     },
     {
       "id": "PR62-2",
@@ -240,11 +241,12 @@
       "route": "revise",
       "rationale": "User explicitly accepted all three current findings.",
       "dispatch": {
-        "state": "pending",
+        "state": "complete",
         "workflow": "revise",
         "execution": "local",
         "target": "add-ui-session-support"
-      }
+      },
+      "outcome": "Session inspection lists notifications without consuming them; CSRF-protected acknowledgement removes only selected session-owned notifications."
     },
     {
       "id": "SQ-1",
@@ -262,11 +264,12 @@
       "route": "revise",
       "rationale": "User explicitly accepted all three findings and identified this as a bug with potential data-injection risk.",
       "dispatch": {
-        "state": "pending",
+        "state": "complete",
         "workflow": "revise",
         "execution": "local",
         "target": "add-ui-session-support"
-      }
+      },
+      "outcome": "Forwarding preserves encoded path and query boundaries; SonarQube reports zero open issues on PR #62."
     },
     {
       "id": "PR62-F1",
@@ -284,11 +287,12 @@
       "route": "revise",
       "rationale": "User accepted applying no-store to uncaught browser errors and adding regression coverage.",
       "dispatch": {
-        "state": "pending",
+        "state": "complete",
         "workflow": "revise",
         "execution": "local",
         "target": "add-ui-session-support"
-      }
+      },
+      "outcome": "Unexpected browser errors return no-store, with session and forwarded 500 coverage."
     },
     {
       "id": "PR62-F2",
@@ -306,11 +310,12 @@
       "route": "revise",
       "rationale": "User accepted correcting the test to create the notification after inspection.",
       "dispatch": {
-        "state": "pending",
+        "state": "complete",
         "workflow": "revise",
         "execution": "local",
         "target": "add-ui-session-support"
-      }
+      },
+      "outcome": "The acknowledgement regression creates the later notification after inspection."
     },
     {
       "id": "PR62-F3",
@@ -327,11 +332,12 @@
       "route": "revise",
       "rationale": "User accepted fixing the encoded browser-prefix boundary and adding a regression test.",
       "dispatch": {
-        "state": "pending",
+        "state": "complete",
         "workflow": "revise",
         "execution": "local",
         "target": "add-ui-session-support"
-      }
+      },
+      "outcome": "Forwarding matches encoded browser prefixes before preserving the raw suffix and query."
     }
   ],
   "resolutions": [
@@ -395,6 +401,35 @@
         "no_action": 0,
         "dispatched": 1,
         "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "follow-up-complete",
+      "resolved_at": 1797988910,
+      "source_ids": [
+        "independent-review-pr62-1",
+        "sonarqube-pr62-AaKcKuLDeAohM_m4UubH",
+        "independent-review-pr62-fixes-1",
+        "independent-review-pr62-revision-2",
+        "independent-review-pr62-final"
+      ],
+      "item_ids": [
+        "PR62-1",
+        "PR62-2",
+        "SQ-1",
+        "PR62-F1",
+        "PR62-F2",
+        "PR62-F3"
+      ],
+      "counts": {
+        "total": 6,
+        "accepted": 6,
+        "varied": 0,
+        "no_action": 0,
+        "dispatched": 6,
+        "completed": 6,
         "pending": 0,
         "failed": 0
       }

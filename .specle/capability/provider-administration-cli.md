@@ -46,7 +46,7 @@ operator credentials.
 
 ## Requirement: Local first-administrator initialisation
 
-The CLI SHALL initialise the local provider only while its database and named key are absent: create the database and key, apply migrations, create the first administrator from a validated email, issue its initial token, and display the generated password and token once through an interactive terminal. A failure SHALL remove only state created by that invocation.
+The CLI SHALL initialise the local provider only while its database and named key are absent: create the database and key, generate a dedicated namespaced CSRF signing secret, apply migrations, create the first administrator from a validated email, issue its initial token, and display the generated password and token once through an interactive terminal. A failure SHALL remove only state created by that invocation.
 
 ### Scenario: Initialisation has already completed
 - **WHEN** an operator invokes first-administrator setup while its database or named key exists

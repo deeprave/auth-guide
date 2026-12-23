@@ -52,6 +52,14 @@ secret value in its own error message or diagnostics.
 - **THEN** the caller can handle the documented keyring failure type and any
   provider-specific wrapper retains it as its cause
 
+## Requirement: Browser CSRF signing secret
+
+Fresh provider initialisation SHALL generate a dedicated CSRF signing secret through the platform secret provider under the selected namespace. It SHALL NOT reuse the database or TLS keys, and runtime SHALL fail readiness if the secret is unavailable instead of silently replacing it.
+
+### Scenario: The CSRF secret is absent at startup
+- **WHEN** an initialised provider cannot resolve its CSRF signing secret
+- **THEN** readiness fails without creating a replacement or exposing secret material
+
 ## Requirement: Secret rotation
 
 The service SHALL support replacing a referenced secret without storing either

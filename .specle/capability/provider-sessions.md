@@ -6,35 +6,27 @@ Provide revocable, account-bound sessions for management clients.
 
 ## Requirement: Manage server-side sessions
 
-The provider SHALL create sessions internally for authenticated active accounts,
-using opaque random access and refresh credentials with hashed verifiers and an
-account reference. Access and refresh lifetimes default to 24 and 36 hours and
-are configurable. Session data exposes identity and effective permissions without
-exposing secrets.
+The provider SHALL create browser sessions internally for authenticated active accounts, with an opaque access credential verifier, an account reference and a dedicated protected field for the actual session-bound account bearer. Browser sessions use a configurable sliding inactivity expiry, defaulting to 30 minutes, and do not use a refresh credential. Issuance, conditional renewal, linked bearer authorisation and expiry cleanup use database time.
 
-### Scenario: A session is refreshed
-- **WHEN** a valid refresh credential is used
-- **THEN** session credentials and the linked account token rotate atomically
-
-### Scenario: A refresh credential is reused
-- **WHEN** a previously used refresh credential is presented
-- **THEN** the entire associated session and its current credentials are revoked
+### Scenario: A session is renewed
+- **WHEN** a live browser session is used
+- **THEN** its expiry is extended without rotating its linked account token
 
 ### Scenario: A session ends
 - **WHEN** the session is logged out, revoked or expires
-- **THEN** its account token no longer authorises requests and expired state is cleaned up without deleting a still-valid refresh credential
+- **THEN** its account token no longer authorises requests and expired state is cleaned up
 
 ## Requirement: Password-login session issuance
 
-Successful password login invokes internal session creation after credentials and email verification. The returned session-specific account token is limited to the account's current grants. User-generated account tokens have an independent lifecycle.
+Successful browser password login invokes internal session creation after credentials and email verification. The session-specific account token follows the account's current grants and remains server-side. User-generated account tokens have an independent lifecycle.
 
 ### Scenario: Password login creates a session
 - **WHEN** an eligible account successfully logs in with its password
-- **THEN** the provider creates the configured session pair and session-bound account token and returns their raw credentials once
+- **THEN** the provider creates the browser session and session-bound account token, returning only the opaque session identifier in an HttpOnly cookie
 
 ## Requirement: Password-change session lifecycle
 
-Authenticated password changes SHALL preserve the identified current session only when it belongs to the affected account and revoke other affected sessions and their linked tokens. Recovery SHALL revoke all affected sessions. Independently generated account tokens retain their own lifecycle. A preserved session can receive a session-scoped UI notification, which SHALL be deleted on hand-off or session revocation and SHALL NOT transfer to future sessions.
+Authenticated password changes SHALL preserve the identified current session only when it belongs to the affected account and revoke other affected sessions and their linked tokens. Recovery SHALL revoke all affected sessions. Independently generated account tokens retain their own lifecycle. A preserved session can receive a session-scoped UI notification, which SHALL remain until explicit acknowledgement or session revocation and SHALL NOT transfer to future sessions.
 
 ### Scenario: Password changes
 - **WHEN** a password is changed through any supported path
