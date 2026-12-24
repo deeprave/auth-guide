@@ -38,7 +38,7 @@ dependencies = [
     "tortoise-orm>=1.1.9",
     "tortoise-sqlcipher>=0.5.0",
     "truststore>=0.10.4",
-    "uvicorn==0.56.0",
+    "uvicorn==0.58.0",
 ]
 
 [project.scripts]
