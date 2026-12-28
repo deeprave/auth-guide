@@ -7,6 +7,7 @@ import pytest
 from tortoise import Tortoise
 
 from auth_guide.accounts.models import AccountRecord
+from auth_guide.browser_csrf import issue_csrf_token
 
 PASSWORD_HASH = "$argon2id$v=19$m=65536,t=3,p=4$MDEyMzQ1Njc4OWFiY2RlZg$PjSoTrIgSEYn0GfJ1m5dwCJmQtOaMjFFTIwHP6GJwrs"
 
@@ -296,10 +297,11 @@ async def test_browser_forwarding_uses_its_session_bearer_and_provider_authorisa
     )
     sessions = SessionService()
     issued = await sessions.create_browser(account)
-    app = create_management_application(session_service=sessions)
+    app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         missing = await client.get("/rest/v1/accounts/me")
         client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
         own = await client.get("/rest/v1/accounts/me", headers={"Authorization": "Bearer attacker-selected"})
         denied = await client.get("/rest/v1/accounts")
     assert missing.status_code == 401
@@ -362,7 +364,7 @@ async def test_browser_forwarding_preserves_encoded_path_and_raw_query_boundarie
     )
     sessions = SessionService()
     issued = await sessions.create_browser(account)
-    app = create_management_application(session_service=sessions)
+    app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
 
     @app.get("/api/v1/probe/{value:path}")
     async def forwarded_components(request: Request):
@@ -374,6 +376,7 @@ async def test_browser_forwarding_preserves_encoded_path_and_raw_query_boundarie
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
         response = await client.get("/rest/v1/probe/encoded%3F/query%23fragment%25literal?kept=one%3Ftwo")
         dot_segment = await client.get("/rest/v1/probe/%2E%2E/ignored")
     assert response.status_code == 200
@@ -407,7 +410,11 @@ async def test_browser_forwarding_handles_encoded_prefix(api_prefix, browser_pre
     sessions = SessionService()
     issued = await sessions.create_browser(account)
     app = create_management_application(
-        session_service=sessions, api_prefix=api_prefix, browser_prefix=browser_prefix, api_version=version
+        session_service=sessions,
+        api_prefix=api_prefix,
+        browser_prefix=browser_prefix,
+        api_version=version,
+        csrf_signing_key="test-key",
     )
 
     @app.get(f"{api_prefix}/{version}/probe/{{value:path}}")
@@ -419,6 +426,7 @@ async def test_browser_forwarding_handles_encoded_prefix(api_prefix, browser_pre
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
         response = await client.get(f"{encoded_prefix}/probe/encoded%3F%23%25?kept=one%3Ftwo")
     assert response.status_code == 200
     assert response.json() == {"raw_path": f"{api_prefix}/{version}/probe/encoded%3F%23%25", "query": "kept=one%3Ftwo"}
@@ -441,7 +449,11 @@ async def test_browser_redirects_keep_public_origin_and_external_destinations(ap
     sessions = SessionService()
     issued = await sessions.create_browser(account)
     app = create_management_application(
-        session_service=sessions, api_prefix=api_prefix, browser_prefix=browser_prefix, api_version=version
+        session_service=sessions,
+        api_prefix=api_prefix,
+        browser_prefix=browser_prefix,
+        api_version=version,
+        csrf_signing_key="test-key",
     )
 
     @app.get(f"{api_prefix}/{version}/external-redirect")
@@ -450,6 +462,7 @@ async def test_browser_redirects_keep_public_origin_and_external_destinations(ap
 
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://public.example") as client:
         client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
         local = await client.get(f"{browser_prefix}/{version}/accounts/", params={"email": "user+test@example.com"})
         external = await client.get(f"{browser_prefix}/{version}/external-redirect")
     assert local.status_code == 307
@@ -678,6 +691,7 @@ async def test_session_permissions_follow_current_account_grants():
         base_url="https://example.test",
     ) as client:
         client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
         response = await client.get("/rest/v1/session")
         assert set(response.json()["grants"]) == {Grant.ACCOUNTS_READ, Grant.ACCOUNTS_MANAGE}
         account.grants = []
@@ -917,3 +931,36 @@ async def test_revocation_deletes_session_notifications(method):
         assert await service.refresh(issued.refresh_token) is not None
         assert await service.refresh(issued.refresh_token) is None
     assert await SessionNotificationRecord.filter(session_id=session.id).count() == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("method", ["logout", "account", "replay"])
+async def test_ending_a_session_discards_only_its_application_data(method):
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+
+    account = await AccountRecord.create(email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
+    other = await AccountRecord.create(email="other@example.com", grants=[], password_hash=PASSWORD_HASH)
+    service = SessionService()
+    issued = await service.create(account)
+    unrelated = await service.create(other)
+    await AccountRecord.filter(id=account.id).update(data={"theme": "dark"})
+    await SessionRecord.filter(id=issued.session_id).update(data={"temporary": {"attempt": 1}})
+    await SessionRecord.filter(id=unrelated.session_id).update(data={"temporary": {"attempt": 2}})
+    session = await service.resolve_access(issued.access_token)
+    assert session is not None
+
+    if method == "logout":
+        await service.revoke(session)
+    elif method == "account":
+        await service.revoke_all(account)
+    else:
+        assert await service.refresh(issued.refresh_token) is not None
+        assert await service.refresh(issued.refresh_token) is None
+
+    ended = await SessionRecord.get(id=issued.session_id)
+    surviving = await SessionRecord.get(id=unrelated.session_id)
+    await account.refresh_from_db()
+    assert ended.data == {}
+    assert surviving.data == {"temporary": {"attempt": 2}}
+    assert account.data == {"theme": "dark"}

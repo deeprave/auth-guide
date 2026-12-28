@@ -76,6 +76,7 @@ class AccountRecord(Model):
     full_name = fields.TextField(null=True)
     must_change_password = fields.BooleanField(default=False)
     email_verified = fields.BooleanField(default=False, db_default=False)
+    data = fields.JSONField(default=dict)
 
     class Meta:  # ty: ignore
         table = "accounts"
@@ -233,6 +234,7 @@ class SessionRecord(Model):
     access_expires_at = fields.DatetimeField()
     refresh_expires_at = fields.DatetimeField(null=True)
     revoked = fields.BooleanField(default=False)
+    data = fields.JSONField(default=dict)
 
     class Meta:  # ty: ignore
         table = "sessions"

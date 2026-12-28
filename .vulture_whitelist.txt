@@ -83,3 +83,15 @@ _.raw_headers
 _.external_redirect
 _.encoded_prefix_components
 _.forwarded_components
+_.handle_application_data_error
+_.read_account_data
+_.replace_account_data
+_.patch_account_data
+_.read_session_data
+_.replace_session_data
+_.patch_session_data
+_.read_managed_account_data
+_.replace_managed_account_data
+_.patch_managed_account_data
+_.application_database
+application_database

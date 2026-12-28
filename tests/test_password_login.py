@@ -10,6 +10,7 @@ from tortoise import Tortoise
 
 from auth_guide.accounts import AccountRecord, AccountStore
 from auth_guide.accounts.models import SessionRecord
+from auth_guide.browser_csrf import issue_csrf_token
 from auth_guide.management_api import create_management_application as _create_management_application
 
 create_management_application = partial(_create_management_application, csrf_signing_key="test-key")
@@ -44,6 +45,32 @@ async def database():
         yield
     finally:
         await Tortoise.close_connections()
+
+
+@pytest.mark.anyio
+async def test_missing_session_csrf_cookie_requires_and_allows_new_login(database):
+    from auth_guide.accounts.sessions import SessionService
+
+    account = await AccountRecord.create(
+        email="active@example.com", password_hash=PASSWORD_HASH, grants=[], email_verified=True
+    )
+    sessions = SessionService()
+    old = await sessions.create_browser(account)
+    app = create_management_application(account_store=cast(AccountStore, PasswordStore()), session_service=sessions)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
+        client.cookies.set("__Host-session", old.access_token, domain="example.com", path="/")
+        status = await client.get("/rest/v1/session")
+        assert status.json() == {"authenticated": False}
+        csrf = client.cookies.get("__Host-csrf")
+        assert csrf
+        response = await client.post(
+            "/rest/v1/session/login",
+            json={"email": account.email, "password": TEST_CREDENTIAL},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert response.status_code == 200
+        assert (await client.get("/rest/v1/session")).json()["authenticated"] is True
+        assert client.cookies.get("__Host-session") != old.access_token
 
 
 @pytest.mark.anyio
@@ -237,6 +264,7 @@ async def test_unhandled_browser_error_is_not_cached(database, monkeypatch, brow
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url="https://example.com") as client:
         client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
         response = await client.get(browser_path)
     assert response.status_code == 500
     assert response.headers["cache-control"] == "no-store"
@@ -258,6 +286,7 @@ async def test_browser_storage_failure_does_not_clear_session_cookie(database, m
     app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         client.cookies.set("__Host-session", "ags_example")
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", "ags_example", "session"))
         for method, path in [
             ("GET", "/rest/v1/session"),
             ("POST", "/rest/v1/session/logout"),
@@ -330,6 +359,7 @@ async def test_session_status_notification_storage_failure_returns_503(database,
     app = create_management_application(session_service=sessions)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.com") as client:
         client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
         response = await client.get("/rest/v1/session")
         assert response.status_code == 503
         assert "set-cookie" not in response.headers

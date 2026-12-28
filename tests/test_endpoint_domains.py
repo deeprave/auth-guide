@@ -33,6 +33,12 @@ async def test_existing_operations_move_into_distinct_domains() -> None:
         ("POST", "/password-recovery"),
         ("POST", "/password-recovery/complete"),
         ("GET", "/accounts/me"),
+        ("GET", "/accounts/me/data"),
+        ("PUT", "/accounts/me/data"),
+        ("PATCH", "/accounts/me/data"),
+        ("GET", "/accounts/{account_id}/data"),
+        ("PUT", "/accounts/{account_id}/data"),
+        ("PATCH", "/accounts/{account_id}/data"),
         ("PATCH", "/accounts/me"),
         ("POST", "/accounts/me/password"),
         ("POST", "/accounts/me/close"),
@@ -55,6 +61,9 @@ async def test_existing_operations_move_into_distinct_domains() -> None:
         ("GET", "/email-verification/confirm"),
         ("GET", "/password-recovery/confirm"),
         ("GET", "/session"),
+        ("GET", "/session/data"),
+        ("PUT", "/session/data"),
+        ("PATCH", "/session/data"),
         ("POST", "/session/login"),
         ("POST", "/session/logout"),
         ("POST", "/session/notifications/acknowledge"),
@@ -134,6 +143,27 @@ async def test_schemas_describe_only_their_domain_and_guide_exception(
     assert all(path.startswith(f"{browser_prefix}/{version}/") for path in browser_paths)
     assert api_paths[f"{api_prefix}/{version}/accounts/me"]["get"]["security"]
     assert not browser_paths[f"{browser_prefix}/{version}/email-verification/confirm"]["get"].get("security")
+    account_data = f"{api_prefix}/{version}/accounts/me/data"
+    browser_account_data = f"{browser_prefix}/{version}/accounts/me/data"
+    managed_data = f"{api_prefix}/{version}/accounts/{{account_id}}/data"
+    browser_managed_data = f"{browser_prefix}/{version}/accounts/{{account_id}}/data"
+    session_data = f"{browser_prefix}/{version}/session/data"
+    status_schema = browser_paths[f"{browser_prefix}/{version}/session"]["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+    assert status_schema["properties"]["data"]["type"] == "object"
+    assert f"{api_prefix}/{version}/session/data" not in api_paths
+    for method in ("get", "put", "patch"):
+        assert api_paths[account_data][method]["security"]
+        assert api_paths[managed_data][method]["security"]
+        expected = {"BrowserSession": []}
+        if method != "get":
+            expected["BrowserCSRF"] = []
+            assert api_paths[account_data][method]["requestBody"]
+            assert browser_paths[session_data][method]["requestBody"]
+        assert browser_paths[browser_account_data][method]["security"] == [expected]
+        assert browser_paths[browser_managed_data][method]["security"] == [expected]
+        assert browser_paths[session_data][method]["security"] == [expected]
 
 
 def test_public_handoff_url_validation_uses_supplied_browser_namespace(tmp_path) -> None:

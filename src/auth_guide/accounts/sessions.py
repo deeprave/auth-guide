@@ -199,7 +199,8 @@ class SessionService:
                 session = await SessionRecord.filter(id=used.session_id).using_db(connection).first()
                 if session is not None:
                     session.revoked = True
-                    await session.save(using_db=connection, update_fields=["revoked"])
+                    session.data = {}
+                    await session.save(using_db=connection, update_fields=["revoked", "data"])
                     await SessionNotificationRecord.filter(session_id=session.id).using_db(connection).delete()
                     if session.account_token_id:
                         await AccountTokenRecord.filter(id=session.account_token_id).using_db(connection).delete()
@@ -263,7 +264,8 @@ class SessionService:
                 return
             current.revoked = True
             current.browser_api_token = None
-            await current.save(using_db=connection, update_fields=["revoked", "browser_api_token"])
+            current.data = {}
+            await current.save(using_db=connection, update_fields=["revoked", "browser_api_token", "data"])
             await SessionNotificationRecord.filter(session_id=current.id).using_db(connection).delete()
             if current.account_token_id:
                 await AccountTokenRecord.filter(id=current.account_token_id).using_db(connection).delete()
@@ -296,7 +298,8 @@ class SessionService:
                 continue
             session.revoked = True
             session.browser_api_token = None
-            await session.save(using_db=connection, update_fields=["revoked", "browser_api_token"])
+            session.data = {}
+            await session.save(using_db=connection, update_fields=["revoked", "browser_api_token", "data"])
             await SessionNotificationRecord.filter(session_id=session.id).using_db(connection).delete()
             if session.account_token_id:
                 await AccountTokenRecord.filter(id=session.account_token_id).using_db(connection).delete()

@@ -444,6 +444,7 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
     import auth_guide.secrets as secrets_module
     from auth_guide.accounts.sessions import SessionService
     from auth_guide.accounts.verification import EmailVerificationService
+    from auth_guide.browser_csrf import issue_csrf_token
 
     keyring = MemoryKeyring()
     keyring.set_password("auth-guide", CSRF_SECRET_REFERENCE.name, "test-signing-key-for-runtime")
@@ -515,6 +516,9 @@ async def test_session_runtime_reload_preserves_sessions_and_restarts_cleanup(tm
         async with httpx.AsyncClient(verify=trusted_context, headers={"Connection": "close"}) as client:
             url = f"https://127.0.0.1:{port}"
             client.cookies.set("__Host-session", issued.access_token)
+            client.cookies.set(
+                "__Host-csrf", issue_csrf_token("test-signing-key-for-runtime", issued.access_token, "session")
+            )
             assert (await client.get(f"{url}/rest/v1/session")).json()["authenticated"] is True
             await write_configuration(300, 480)
             runtime._reload_requested.set()
