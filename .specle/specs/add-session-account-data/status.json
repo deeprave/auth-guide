@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "change",
-  "status": "approved",
+  "status": "committed",
   "created_at": 1797756438,
   "activated_at": 1797990009,
   "progress": {
@@ -15,9 +15,14 @@
     "status": "resolved",
     "findings": 0
   },
-  "delivery": null,
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/65",
+    "head_branch": "feature/add-session-account-data",
+    "target_branch": "main",
+    "commit": "08013fa04a3ed121085475d96414e98ced66b22b"
+  },
   "relationships": [],
   "dependencies": [],
-  "updated_at": 1798495117,
+  "updated_at": 1798496373,
   "revision_note": "IR-4: missing authenticated CSRF cookie means the browser is unauthenticated; remove recovery."
 }
