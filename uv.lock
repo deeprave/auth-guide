@@ -168,7 +168,7 @@ requires-dist = [
     { name = "chevron-ng", extras = ["anyio"], specifier = ">=0.20.0" },
     { name = "click", specifier = ">=8.5.0" },
     { name = "cryptography", specifier = ">=50.0.2" },
-    { name = "css-inline", specifier = ">=0.21.3" },
+    { name = "css-inline", specifier = ">=1.0.0" },
     { name = "email-validator", specifier = ">=2.3.0" },
     { name = "fastapi", specifier = ">=0.143.0" },
     { name = "httpx", specifier = "==0.29.0" },

@@ -99,7 +99,7 @@ class EmailCSSInliner:
                 loop.call_soon_threadsafe(self._settle, future, None, None)
                 return
             try:
-                result = css_inline.CSSInliner(extra_css=css, keep_at_rules=True, load_remote_stylesheets=False).inline(
+                result = css_inline.CSSInliner(extra_css=css, keep_uninlined_css="at_rules", link_tags="keep").inline(
                     html
                 )
             except Exception as error:
