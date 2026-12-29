@@ -1,5 +1,25 @@
 # Changelog
 
+## v0.9.0 - 2026-12-30
+
+### Breaking changes
+
+- Provider operations previously under `/v1/` now use `/api/v1/`; browser-facing verification and password-recovery hand-offs use `/rest/v1/`. `POST /v1/authenticate` remains available for Guide compatibility.
+- The provider session login, inspection, refresh and logout endpoints have been removed. Browser clients use the new `/rest/v1/session` endpoints and no longer receive a refresh token.
+- The old `/openapi.json` is replaced by separate `/api/openapi.json` and `/rest/openapi.json` descriptions.
+- Existing v0.8.0 provider state has no supported in-place upgrade path. This release supports fresh provider initialisation, including the updated session schema and a dedicated CSRF signing secret.
+
+### Added
+
+- Same-origin browser sessions provide password login, session inspection, logout and acknowledgement of password-change notifications. The browser receives an opaque HttpOnly session cookie; its account API bearer stays in encrypted server-side storage.
+- Applications can store separate encrypted JSON objects for an account and each browser session. Account data persists across sessions; session data ends with its session. Authenticated clients can read whole objects or selected fields, replace them, and apply atomic JSON Patch updates. Authorised administrators can access another account's data.
+- Browser requests can use `/rest/v1/` to reach provider management operations with the session's server-held bearer and the provider's normal authorisation.
+
+### Changed
+
+- Browser sessions use a configurable sliding inactivity timeout, defaulting to 30 minutes. A browser without a valid session-bound CSRF cookie must log in again; state-changing browser requests require the matching CSRF header.
+- Browser session and forwarded responses use `Cache-Control: no-store`, including errors. Forwarding preserves encoded paths and queries and translates provider-local redirects to the browser namespace.
+
 ## v0.8.0 - 2026-12-18
 
 ### Added
