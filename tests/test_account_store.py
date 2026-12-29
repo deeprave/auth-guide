@@ -46,6 +46,7 @@ async def test_browser_session_survives_encrypted_store_restart(tmp_path):
     import httpx
 
     from auth_guide.accounts.sessions import SessionService
+    from auth_guide.browser_csrf import issue_csrf_token
     from auth_guide.management_api import create_management_application
 
     keyring = MemoryKeyring()
@@ -68,8 +69,42 @@ async def test_browser_session_survives_encrypted_store_restart(tmp_path):
                 transport=httpx.ASGITransport(app=app), base_url="https://example.com"
             ) as client:
                 client.cookies.set("__Host-session", issued.access_token)
+                client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
                 response = await client.get("/rest/v1/accounts/me")
                 assert response.status_code == 200 and response.json()["id"] == str(account.id)
+
+
+@pytest.mark.anyio
+async def test_application_data_is_independent_and_survives_restart(tmp_path):
+    from auth_guide.accounts.models import SessionRecord
+    from auth_guide.accounts.sessions import SessionService
+
+    keyring = MemoryKeyring()
+    async with PlatformSecretProvider("auth-guide", keyring) as secrets:
+        store = AccountStore(tmp_path, secrets)
+        await store.initialise()
+        account = AccountRecord(email="member@example.com", grants=[])
+        other = AccountRecord(email="other@example.com", grants=[])
+        await store.create_account(account, "a sufficiently long password")
+        await store.create_account(other, "a sufficiently long password")
+        issued = await SessionService().create_browser(account)
+        session = await SessionRecord.get(id=issued.session_id)
+        assert account.data == {} and other.data == {} and session.data == {}
+        account.data = {"preferences": {"theme": "dark"}, "verified": None}
+        await account.save()
+        session.data = {"checkout": ["delivery", 1], "temporary": None}
+        await session.save()
+        await store.aclose()
+
+    async with PlatformSecretProvider("auth-guide", keyring) as secrets:
+        async with AccountStore(tmp_path, secrets):
+            restored = await AccountRecord.get(id=account.id)
+            assert restored.data == {"preferences": {"theme": "dark"}, "verified": None}
+            restored_session = await SessionRecord.get(id=issued.session_id)
+            assert restored_session.data == {"checkout": ["delivery", 1], "temporary": None}
+            await restored.delete()
+            assert (await AccountRecord.get(id=other.id)).data == {}
+            assert not await SessionRecord.filter(id=issued.session_id).exists()
 
 
 @pytest.mark.anyio
@@ -674,6 +709,8 @@ async def test_password_change_preserves_current_session_and_notifies_ui(tmp_pat
                     session_id=other.session_id, kind="password_changed"
                 )
                 client.cookies.set("__Host-session", current.access_token)
+                csrf = issue_csrf_token("test-key", current.access_token, "session")
+                client.cookies.set("__Host-csrf", csrf)
                 first = await client.get("/rest/v1/session")
                 second = await client.get("/rest/v1/session")
                 notification_id = first.json()["notifications"][0]["id"]
@@ -682,8 +719,6 @@ async def test_password_change_preserves_current_session_and_notifies_ui(tmp_pat
                     "ids": [notification_id, str(other_notice.id), str(uuid4())],
                 }
                 forbidden = await client.post("/rest/v1/session/notifications/acknowledge", json=acknowledgement)
-                csrf = issue_csrf_token("test-key", current.access_token, "session")
-                client.cookies.set("__Host-csrf", csrf)
                 acknowledged = await client.post(
                     "/rest/v1/session/notifications/acknowledge",
                     json=acknowledgement,
@@ -763,6 +798,7 @@ async def test_admin_reset_own_account_preserves_only_current_session(tmp_path):
     import httpx
 
     from auth_guide.accounts.sessions import SessionService
+    from auth_guide.browser_csrf import issue_csrf_token
     from auth_guide.management_api import create_management_application
 
     async with PlatformSecretProvider("admin-own-session", MemoryKeyring()) as secrets:
@@ -783,6 +819,7 @@ async def test_admin_reset_own_account_preserves_only_current_session(tmp_path):
                     json={"password": REPLACEMENT_CREDENTIAL},
                 )
                 client.cookies.set("__Host-session", current.access_token)
+                client.cookies.set("__Host-csrf", issue_csrf_token("test-key", current.access_token, "session"))
                 info = await client.get("/rest/v1/session")
             await app.state.delivery_dispatcher.aclose()
             assert response.status_code == 200

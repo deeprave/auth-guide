@@ -1,0 +1,178 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "independent-review-1",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1798438572,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:7178c34c492495c3687305612e444f46d8defeadfd94e7608130e26d3c20fd2b",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-2",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1798449163,
+      "review_phase": "implementation-follow-up",
+      "implementation_revision": "sha256:d1aca9df2a1420d917fbe140b12c881093f66b9af8c7ec89bef0091fcdeb3054",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-3",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1798495117,
+      "review_phase": "implementation-follow-up",
+      "implementation_revision": "sha256:1ca0d03a231e2d2caad676b26918144c0748fa779d368920f25e41f44205e065",
+      "outcome": "approve"
+    }
+  ],
+  "items": [
+    {
+      "id": "IR-1",
+      "sources": [
+        "independent-review-1"
+      ],
+      "severity": "P2",
+      "description": "Account-data authorisation conflicts with the documented grant requirement",
+      "evidence": "src/auth_guide/management_api.py:427; .specle/specs/add-session-account-data/design.md:95; tests/test_application_data.py:97",
+      "analysis": "Account data routes require a valid principal but permit empty-scope independent tokens. The design calls for a 403 without an operation-appropriate grant; existing self-account routes likewise require only a principal and the intended grant is unspecified.",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "User specifies account holders may modify their own account without scopes. Administrators may modify other accounts with guide:admin; holders of accounts:manage may also modify other accounts application data. Revise the specification and design to reflect the rule and provide cross-account access. User clarified that authorised administrators must also be able to read the target account data through GET.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "add-session-account-data"
+      },
+      "outcome": "Revised and implemented; follow-up verification and independent review confirmed the disposition."
+    },
+    {
+      "id": "IR-2",
+      "sources": [
+        "independent-review-1"
+      ],
+      "severity": "P3",
+      "description": "Non-finite JSON numbers are accepted and silently changed",
+      "evidence": "src/auth_guide/accounts/application_data.py:28",
+      "analysis": "The decoder accepts NaN and overflow to infinity; the independent reviewer observed NaN accepted on PUT and returned as null on GET.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted rejecting non-finite numbers with safe 422 responses and no partial update, with public API regression tests.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "add-session-account-data"
+      },
+      "outcome": "Revised and implemented; follow-up verification and independent review confirmed the disposition."
+    },
+    {
+      "id": "IR-3",
+      "sources": [
+        "independent-review-1"
+      ],
+      "severity": "P3",
+      "description": "Absolute field selectors are accepted despite the design",
+      "evidence": "src/auth_guide/accounts/application_data.py:165; .specle/specs/add-session-account-data/design.md:62",
+      "analysis": "The selector parser rejects empty dot components but accepts slash-prefixed selections, although the design says absolute or relative paths are rejected.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepts treating slash-prefixed selections as literal key names, using dots for GET field nesting and slashes for JSON Patch paths; reconcile conflicting design wording and test the contract.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "add-session-account-data"
+      },
+      "outcome": "Revised and implemented; follow-up verification and independent review confirmed the disposition."
+    },
+    {
+      "id": "IR-4",
+      "sources": [
+        "independent-review-2"
+      ],
+      "severity": "P2",
+      "description": "Rejected CSRF recovery requests renew the session",
+      "evidence": "src/auth_guide/management_api.py:1107; src/auth_guide/accounts/sessions.py:143",
+      "analysis": "CSRF recovery resolves and renews the session before evaluating origin evidence, so a rejected request can extend the session idle expiry.",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "User states that a browser session which has lost its authenticated CSRF cookie is no longer authenticated. Remove the authenticated CSRF recovery approach; treat the browser as unauthenticated and require login when that cookie is absent. Revise requirements, design and implementation accordingly.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "planning",
+        "target": "add-session-account-data"
+      },
+      "outcome": "Recovery removed; browser requests require a valid session-bound CSRF cookie before renewal. Verification and independent review passed."
+    },
+    {
+      "id": "IR-5",
+      "sources": [
+        "independent-review-2"
+      ],
+      "severity": "P3",
+      "description": "Oversized JSON integers cause a server error",
+      "evidence": "src/auth_guide/accounts/application_data.py:28",
+      "analysis": "Python json.loads raises ValueError for an integer exceeding its digit limit; the decoder does not convert that exception to the required safe 422 response.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User explicitly accepts a server error for JSON integers exceeding Python\u2019s digit limit; no special handling or regression work is requested.",
+      "outcome": "Declined by user; oversized integer server errors are accepted."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "follow-up-completed",
+      "resolved_at": 1798449163,
+      "source_ids": [
+        "independent-review-1"
+      ],
+      "item_ids": [
+        "IR-1",
+        "IR-2",
+        "IR-3"
+      ],
+      "counts": {
+        "total": 3,
+        "accepted": 2,
+        "varied": 1,
+        "no_action": 0,
+        "dispatched": 3,
+        "completed": 3,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "follow-up-completed",
+      "resolved_at": 1798495117,
+      "source_ids": [
+        "independent-review-2"
+      ],
+      "item_ids": [
+        "IR-4",
+        "IR-5"
+      ],
+      "counts": {
+        "total": 2,
+        "accepted": 0,
+        "varied": 1,
+        "no_action": 1,
+        "dispatched": 1,
+        "completed": 1,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
+}

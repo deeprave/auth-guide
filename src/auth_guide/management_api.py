@@ -4,7 +4,7 @@ import logging
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Annotated, Self
+from typing import Annotated, Any, Self
 from urllib.parse import quote, urlsplit, urlunsplit
 from uuid import UUID
 
@@ -29,7 +29,14 @@ from auth_guide.accounts import (
     generate_account_token,
     resolve_account_token,
 )
-from auth_guide.accounts.models import AccountExpiryTimezoneError, normalise_account_email
+from auth_guide.accounts.application_data import (
+    DataValidationError,
+    decode_application_json,
+    patch_application_data,
+    read_application_data,
+    replace_application_data,
+)
+from auth_guide.accounts.models import AccountExpiryTimezoneError, SessionRecord, normalise_account_email
 from auth_guide.accounts.sessions import SessionService
 from auth_guide.accounts.signup import valid_signup_name, valid_signup_password
 from auth_guide.accounts.verification import EmailVerificationService, InactiveVerificationAccountError
@@ -302,6 +309,10 @@ def create_management_application(
             return JSONResponse(status_code=422, content={"detail": "Invalid password request"})
         return await request_validation_exception_handler(request, exc)
 
+    @application.exception_handler(DataValidationError)
+    async def handle_application_data_error(_request: Request, error: DataValidationError) -> Response:
+        return JSONResponse(status_code=422, content={"detail": {"code": error.code}})
+
     sessions = session_service or SessionService()
     dispatcher = BackgroundEmail()
     application.state.delivery_dispatcher = dispatcher
@@ -411,6 +422,102 @@ def create_management_application(
     ) -> AuthenticatedPrincipal:
         """Require account-management authority for a privileged mutation."""
         return await require_account_grant(Grant.ACCOUNTS_MANAGE, principal)
+
+    @provider_router.get("/accounts/me/data", response_model=dict[str, Any])
+    async def read_account_data(
+        principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
+        fields: Annotated[str | None, Query()] = None,
+    ) -> dict[str, object]:
+        """Read application-owned data for the authenticated account."""
+        return await read_application_data(principal.account, fields)
+
+    @provider_router.put(
+        "/accounts/me/data",
+        status_code=204,
+        openapi_extra={
+            "requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object"}}}}
+        },
+    )
+    async def replace_account_data(
+        request: Request,
+        principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
+    ) -> None:
+        """Replace the authenticated account's complete application data object."""
+        replacement = await decode_application_json(await request.body())
+        await replace_application_data(principal.account, replacement, token_id=principal.token.id)
+
+    @provider_router.patch(
+        "/accounts/me/data",
+        status_code=204,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json-patch+json": {"schema": {"type": "array", "items": {"type": "object"}}}},
+            }
+        },
+    )
+    async def patch_account_data(
+        request: Request,
+        principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
+    ) -> None:
+        """Apply an RFC 6902 patch to the authenticated account's application data."""
+        operations = await decode_application_json(await request.body())
+        await patch_application_data(principal.account, operations, token_id=principal.token.id)
+
+    async def resolve_managed_data_account(account_id: UUID, principal: AuthenticatedPrincipal) -> AccountRecord:
+        if account_id == principal.account.id:
+            return principal.account
+        allowed = (Grant.GUIDE_ADMIN, Grant.ACCOUNTS_MANAGE)
+        if not any(grant in principal.token.scopes and principal.account.has_grant(grant) for grant in allowed):
+            raise HTTPException(status_code=403, detail="Token does not permit this operation")
+        account = await AccountRecord.get_or_none(id=account_id)
+        if account is None:
+            raise HTTPException(status_code=404, detail="Account does not exist")
+        return account
+
+    @provider_router.get("/accounts/{account_id}/data", response_model=dict[str, Any])
+    async def read_managed_account_data(
+        account_id: UUID,
+        principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
+        fields: Annotated[str | None, Query()] = None,
+    ) -> dict[str, object]:
+        """Read the selected account's application data when authorised."""
+        return await read_application_data(await resolve_managed_data_account(account_id, principal), fields)
+
+    @provider_router.put(
+        "/accounts/{account_id}/data",
+        status_code=204,
+        openapi_extra={
+            "requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object"}}}}
+        },
+    )
+    async def replace_managed_account_data(
+        account_id: UUID, request: Request, principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)]
+    ) -> None:
+        """Replace the selected account's application data when authorised."""
+        account = await resolve_managed_data_account(account_id, principal)
+        await replace_application_data(
+            account, await decode_application_json(await request.body()), token_id=principal.token.id
+        )
+
+    @provider_router.patch(
+        "/accounts/{account_id}/data",
+        status_code=204,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json-patch+json": {"schema": {"type": "array", "items": {"type": "object"}}}},
+            }
+        },
+    )
+    async def patch_managed_account_data(
+        account_id: UUID, request: Request, principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)]
+    ) -> None:
+        """Patch the selected account's application data when authorised."""
+        account = await resolve_managed_data_account(account_id, principal)
+        await patch_application_data(
+            account, await decode_application_json(await request.body()), token_id=principal.token.id
+        )
 
     @application.post(LEGACY_GUIDE_AUTHENTICATION, response_model=GuideAuthenticationResponse)
     @provider_router.post("/authenticate", response_model=GuideAuthenticationResponse)
@@ -914,18 +1021,113 @@ def create_management_application(
             csrf_signing_key, binding, purpose, cookie, lifetime=300 if purpose == "login" else None
         )
 
-    async def resolve_browser_session(credential: str):
+    async def resolve_browser_session(request: Request, credential: str):
+        csrf_cookie = request.cookies.get("__Host-csrf", "")
+        if not csrf_cookie or csrf_signing_key is None:
+            return None
+        if validate_csrf_token(csrf_signing_key, credential, "session", csrf_cookie) != "valid":
+            return None
         try:
             return await sessions.resolve_browser(credential)
         except (OperationalError, DBConnectionError, OSError):
             raise HTTPException(status_code=503, detail="Session storage is unavailable") from None
 
-    @browser_router.get("/session")
+    async def resolve_browser_data_session(request: Request, response: Response) -> SessionRecord | Response:
+        credential = request.cookies.get("__Host-session", "")
+        session = await resolve_browser_session(request, credential) if credential else None
+        if session is None:
+            invalid = JSONResponse(status_code=401, content={"detail": "Session is invalid"})
+            if credential:
+                invalid.delete_cookie("__Host-session", secure=True, httponly=True, samesite="lax", path="/")
+            return invalid
+        if (
+            request.method not in {"GET", "HEAD", "OPTIONS"}
+            and check_browser_csrf(request, credential, "session") != "valid"
+        ):
+            return JSONResponse(status_code=403, content={"detail": "Invalid CSRF token"})
+        response.set_cookie(
+            "__Host-session",
+            credential,
+            max_age=int(sessions.browser_idle_lifetime.total_seconds()),
+            secure=True,
+            httponly=True,
+            samesite="lax",
+            path="/",
+        )
+        return session
+
+    @browser_router.get("/session/data", response_model=dict[str, Any])
+    async def read_session_data(
+        request: Request,
+        response: Response,
+        fields: Annotated[str | None, Query()] = None,
+    ) -> dict[str, object] | Response:
+        """Read application-owned data for the current cookie-authenticated session."""
+        session = await resolve_browser_data_session(request, response)
+        if isinstance(session, Response):
+            return session
+        return await read_application_data(session, fields)
+
+    @browser_router.put(
+        "/session/data",
+        status_code=204,
+        response_model=None,
+        openapi_extra={
+            "requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object"}}}}
+        },
+    )
+    async def replace_session_data(request: Request, response: Response) -> Response | None:
+        """Replace the current session's complete application data object."""
+        session = await resolve_browser_data_session(request, response)
+        if isinstance(session, Response):
+            return session
+        replacement = await decode_application_json(await request.body())
+        await replace_application_data(session, replacement)
+        return None
+
+    @browser_router.patch(
+        "/session/data",
+        status_code=204,
+        response_model=None,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json-patch+json": {"schema": {"type": "array", "items": {"type": "object"}}}},
+            }
+        },
+    )
+    async def patch_session_data(request: Request, response: Response) -> Response | None:
+        """Apply an RFC 6902 patch to the current session's application data."""
+        session = await resolve_browser_data_session(request, response)
+        if isinstance(session, Response):
+            return session
+        operations = await decode_application_json(await request.body())
+        await patch_application_data(session, operations)
+        return None
+
+    @browser_router.get(
+        "/session",
+        responses={
+            200: {
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "authenticated": {"type": "boolean"},
+                                "data": {"type": "object", "additionalProperties": True},
+                            },
+                        }
+                    }
+                }
+            }
+        },
+    )
     async def browser_session(request: Request, response: Response) -> dict:
         if csrf_signing_key is None:
             raise HTTPException(status_code=503, detail="Browser session is unavailable")
         credential = request.cookies.get("__Host-session", "")
-        session = await resolve_browser_session(credential) if credential else None
+        session = await resolve_browser_session(request, credential) if credential else None
         response.headers["Cache-Control"] = "no-store"
         if session is None:
             binding = secrets.token_urlsafe(32)
@@ -962,6 +1164,7 @@ def create_management_application(
             "grants": list(session.account.grants),
             "notifications": notifications,
             "access_expires_at": session.access_expires_at,
+            "data": await read_application_data(session),
         }
 
     @browser_router.post("/session/notifications/acknowledge", status_code=204)
@@ -969,7 +1172,7 @@ def create_management_application(
         request: Request, response: Response, payload: NotificationAcknowledgementRequest
     ) -> Response:
         credential = request.cookies.get("__Host-session", "")
-        session = await resolve_browser_session(credential) if credential else None
+        session = await resolve_browser_session(request, credential) if credential else None
         if session is None:
             invalid = JSONResponse(status_code=401, content={"detail": "Session is invalid"})
             if credential:
@@ -1022,7 +1225,7 @@ def create_management_application(
     @browser_router.post("/session/logout", status_code=204)
     async def browser_logout(request: Request, response: Response) -> Response:
         credential = request.cookies.get("__Host-session", "")
-        session = await resolve_browser_session(credential) if credential else None
+        session = await resolve_browser_session(request, credential) if credential else None
         if session is None:
             invalid = JSONResponse(status_code=401, content={"detail": "Session is invalid"})
             if credential:
@@ -1051,7 +1254,7 @@ def create_management_application(
     async def forward_browser_request(request: Request, provider_path: str) -> Response:
         """Forward a browser request using only its server-held session bearer."""
         credential = request.cookies.get("__Host-session", "")
-        session = await resolve_browser_session(credential) if credential else None
+        session = await resolve_browser_session(request, credential) if credential else None
         if session is None or session.browser_api_token is None:
             response = JSONResponse(status_code=401, content={"detail": "Session is invalid"})
             if credential:
@@ -1184,6 +1387,8 @@ def create_management_application(
         document["paths"][f"{paths.browser}/session/notifications/acknowledge"]["post"]["security"] = [
             {"BrowserSession": [], "BrowserCSRF": []}
         ]
+        for method, operation in document["paths"][f"{paths.browser}/session/data"].items():
+            operation["security"] = [{"BrowserSession": [], **({"BrowserCSRF": []} if method != "get" else {})}]
         for provider_path, operations in provider["paths"].items():
             browser_path = paths.browser + provider_path[len(paths.api) :]
             if browser_path in document["paths"]:

@@ -1,0 +1,42 @@
+# Tasks
+
+Each slice starts with observable-behaviour tests, followed by implementation. Run pytest in the foreground and await completion.
+
+- [x] 1. Persist separate account and session application-data objects.
+  - [x] 1.1 Add tests for independent `{}` defaults, encrypted-store restart, fresh-initialisation schema and owner-deletion cleanup (`tests/test_account_store.py`, `tests/test_sessions.py`).
+  - [x] 1.2 Add non-null callable-default JSON fields to account/session records, initialise them through the established migration convention, and clear session data during revocation without exposing credential fields (`src/auth_guide/accounts/models.py`, `src/auth_guide/accounts/sessions.py`, `src/auth_guide/accounts/migrations/`).
+- [x] 2. Project complete or selectively nested JSON objects.
+  - [x] 2.1 Add tests for whole reads, multiple and nested field paths, missing leaves/intermediates as null, stored nulls, overlapping paths, arrays and invalid selectors.
+  - [x] 2.2 Implement shared async retrieval, selector parsing and nested projection without exposing provider-managed fields (`src/auth_guide/accounts/application_data.py`).
+- [x] 3. Expose authenticated provider account-data and browser session-data reads.
+  - [x] 3.1 Add public API tests for current-account bearer reads, current-session cookie reads, independent account-token support only for account data, cross-account/session isolation, invalid identity and expired/revoked sessions; assert `/api/v1/session/data` is absent (`tests/test_management_api.py`, new application-data API tests).
+  - [x] 3.2 Add shared GET handlers at provider `/api/v1/accounts/me/data` and browser-session `/rest/v1/session/data`, reusing the current cookie-session resolver for the latter (`src/auth_guide/management_api.py`, `src/auth_guide/accounts/`).
+- [x] 4. Replace complete application-data objects safely.
+  - [x] 4.1 Add tests for whole replacement, non-object input, dots/commas at nested key levels, arbitrary arrays/values, safe 422 responses and no modification after failure.
+  - [x] 4.2 Implement shared validated PUT handling returning 204 without echoing data (`src/auth_guide/accounts/application_data.py`, `src/auth_guide/management_api.py`).
+- [x] 5. Apply complete RFC 6902 JSON Patch semantics.
+  - [x] 5.1 Add tests for JSON Pointer and patch operations, remove versus stored null, malformed/unappliable patches, failed tests, recursive invalid keys and secret-safe 422 errors with atomic rollback.
+  - [x] 5.2 Add the maintained `jsonpatch` dependency and shared PATCH handling returning 204, sanitising library and request-validation errors (`pyproject.toml`, `uv.lock`, `src/auth_guide/accounts/application_data.py`, `src/auth_guide/management_api.py`).
+- [x] 6. Preserve updates under real contention.
+  - [x] 6.1 Add tests with deliberately overlapped public PATCH requests to different keys and deterministic PUT/PATCH interleavings, proving latest-value patch application, retained sibling updates, no stale resurrection and last-successful-PUT replacement.
+  - [x] 6.2 Implement bounded optimistic compare-and-swap updates for both models, reloading and recomputing on races without relying on SQLite row locks or blocking async callers (`src/auth_guide/accounts/application_data.py`).
+- [x] 7. Integrate browser data operations and both API schemas.
+  - [x] 7.1 Add tests for forwarded browser account-data GET/PUT/PATCH, direct cookie-authenticated browser session-data GET/PUT/PATCH, mutation CSRF/no-store behaviour, session-status `data`, schema routes/security, alternate configured namespaces and absence of provider session-data routes (`tests/test_sessions.py`, `tests/test_management_api.py`, `tests/test_endpoint_domains.py`).
+  - [x] 7.2 Wire the core account operation into browser forwarding and register direct session-data operations before generic forwarding; update response models/OpenAPI and add current session data to authenticated `GET /rest/v1/session` (`src/auth_guide/management_api.py`, `src/auth_guide/accounts/`).
+  - [x] 7.3 Document the `/api` core-account and `/rest` Svelte-facing route boundary, field selection, updates and errors without presenting application data as provider settings (`README.md`, applicable operator/API documentation).
+- [x] 8. Enforce data isolation throughout owner lifecycles.
+  - [x] 8.1 Add public and persistence tests for account data across sessions/logout, successive-session isolation, session expiry/logout cleanup, account deletion, authentication-state changes and internal credential/CSRF exclusion from data APIs, logs and errors (`tests/test_sessions.py`, `tests/test_account_store.py`, `tests/test_management_api.py`, `tests/test_log_redaction.py`).
+  - [x] 8.2 Correct shared resolution, revocation and cleanup behaviour while preserving existing independent-token lifecycles and encrypted persistence (`src/auth_guide/accounts/`, `src/auth_guide/management_api.py`).
+- [x] 9. Treat a browser missing its authenticated CSRF cookie as unauthenticated.
+  - [x] 9.1 Add public tests for missing CSRF cookie on session inspection, direct session-data and forwarded routes, no renewal, and the existing pre-login flow.
+  - [x] 9.2 Apply the missing-cookie check consistently before browser session resolution and renewal.
+  - [x] 9.3 Remove the authenticated CSRF recovery endpoint, its exclusive browser-origin setting, tests and documentation.
+- [x] 10. Support authorised managed account-data access.
+  - [x] 10.1 Add public tests for own-account access without scopes, cross-account GET, PUT and PATCH under `guide:admin` or `accounts:manage`, denied grants, target isolation, browser forwarding and authority changes during a write.
+  - [x] 10.2 Implement managed account-data GET, PUT and PATCH with pre-lookup authorisation and atomic write-time authority checks; document routes and schemas.
+- [x] 11. Reject non-finite application-data numbers.
+  - [x] 11.1 Add public tests for NaN, Infinity and overflow in nested PUT and PATCH inputs, with safe 422 responses and unchanged stored data.
+  - [x] 11.2 Reject non-finite values at decoding and validation boundaries for account and session data.
+- [x] 12. Preserve literal slash-bearing GET field names.
+  - [x] 12.1 Add public account and session GET tests selecting literal slash-prefixed and nested slash-bearing keys, alongside invalid empty dot components.
+  - [x] 12.2 Align selector handling and API documentation with the literal-key contract.
