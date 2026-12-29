@@ -37,7 +37,7 @@ Immediately before login the UI SHALL obtain pre-login state using `GET /rest/v1
 - **THEN** the response reports no active session and supplies the bound pre-login cookies without caching
 
 ### Scenario: CSRF validation fails
-- **WHEN** a browser submits a mutation without a valid session-bound CSRF header and cookie
+- **WHEN** an authenticated browser submits a mutation without a valid matching CSRF header
 - **THEN** the provider rejects the request with 403
 
 ## Requirement: Browser REST forwarding
@@ -51,3 +51,11 @@ The provider SHALL forward browser `/rest/v1/...` management requests to the cor
 ### Scenario: Encoded delimiters occur in a path
 - **WHEN** the browser path contains encoded URL delimiters and a separate query
 - **THEN** the provider receives the path and query without their component boundaries changing
+
+## Requirement: Browser application data
+
+The browser boundary SHALL forward current and authorised managed account-data operations to the core API using the session's internal bearer. It SHALL serve `/rest/v1/session/data` directly for the current session and include its data in authenticated session inspection. A browser without a valid session-bound CSRF cookie SHALL be unauthenticated even if a session cookie remains; inspection starts the existing pre-login flow and protected requests are rejected without renewing the prior session. No authenticated CSRF recovery endpoint is provided.
+
+### Scenario: The session-bound CSRF cookie is missing
+- **WHEN** a browser presents a session cookie without a valid session-bound CSRF cookie
+- **THEN** session inspection reports unauthenticated and protected requests are rejected without renewing the session

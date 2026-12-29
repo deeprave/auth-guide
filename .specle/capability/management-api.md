@@ -131,3 +131,11 @@ The provider SHALL publish `/api/openapi.json` for provider operations, includin
 ### Scenario: An API description is requested
 - **WHEN** a caller requests either domain's OpenAPI document
 - **THEN** its paths and security describe the operations available in that domain
+
+## Requirement: Account and session application data
+
+The provider SHALL expose account-data GET, PUT and PATCH at `/api/v1/accounts/me/data`, with no scope required for the account holder. It SHALL expose GET, PUT and PATCH at `/api/v1/accounts/{account_id}/data`; accessing another account requires the same `guide:admin` or `accounts:manage` grant on the caller account and token. The provider SHALL authorise before resolving another account and recheck authority atomically during writes. Session data SHALL be accessible only through the browser session boundary, not a provider `/api` session-data route. Authenticated session inspection SHALL include the current session data object.
+
+### Scenario: Managed account data is accessed
+- **WHEN** a caller with an authorised cross-account grant accesses another account's data
+- **THEN** the provider applies the account-data operation; unauthorised callers receive 403 before target lookup
