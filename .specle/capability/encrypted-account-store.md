@@ -87,3 +87,11 @@ SHALL clear verification atomically; an unchanged value preserves it.
 ### Scenario: An email changes
 - **WHEN** the stored normalised email changes
 - **THEN** its verification state is cleared
+
+## Requirement: Account and session application data
+
+The encrypted store SHALL persist separate non-null application-owned JSON objects for accounts and sessions, each initially empty. Account deletion removes account data; revocation clears session data and expiry cleanup removes it. Fresh initialisation creates the required fields.
+
+### Scenario: Fresh application data is created
+- **WHEN** a new account or session is created
+- **THEN** its application data starts as an independent empty object

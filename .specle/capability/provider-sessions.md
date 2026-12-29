@@ -31,3 +31,11 @@ Authenticated password changes SHALL preserve the identified current session onl
 ### Scenario: Password changes
 - **WHEN** a password is changed through any supported path
 - **THEN** other sessions and their linked credentials are revoked, an identified current session is preserved, and independently generated tokens remain valid
+
+## Requirement: Session application data
+
+Each session SHALL hold its own application-owned JSON object. The browser SHALL access only its current session's object; an account token SHALL NOT select session data, and no provider session-data route is exposed. Revocation clears the data; expiry prevents access and cleanup removes it.
+
+### Scenario: A session ends with application data
+- **WHEN** a session is logged out, revoked or expires
+- **THEN** its application data is unavailable and is cleared or removed without affecting account data
