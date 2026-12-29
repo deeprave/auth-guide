@@ -253,11 +253,11 @@ async def test_replacement_during_delivery_invalidates_first_link():
     account = await AccountRecord.create(id=uuid4(), email="member@example.com", grants=[], password_hash=PASSWORD_HASH)
     delivery = Delivery()
     service = EmailVerificationService(delivery, "https://example.com/verify")
-    first = asyncio.create_task(service.issue(account))
-    await delivery.first_started.wait()
-    await service.issue(account)
-    delivery.release_first.set()
-    await first
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(service.issue(account))
+        await asyncio.wait_for(delivery.first_started.wait(), timeout=5)
+        await asyncio.wait_for(service.issue(account), timeout=5)
+        delivery.release_first.set()
     links = [
         next(
             line
