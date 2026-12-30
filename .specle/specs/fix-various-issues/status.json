@@ -1,10 +1,10 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "bugfix",
-  "status": "approved",
+  "status": "committed",
   "created_at": 1798636579,
   "activated_at": 1798636579,
-  "updated_at": 1798637903,
+  "updated_at": 1798665810,
   "progress": {
     "tasks_completed": 5,
     "tasks_total": 5
@@ -17,7 +17,12 @@
     "status": "pass",
     "findings": 0
   },
-  "delivery": null,
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/68",
+    "head_branch": "bugfix/fix-various-issues",
+    "target_branch": "main",
+    "commit": "eacc7296df821e4fe8cad5934024d920be1f885a"
+  },
   "relationships": [],
   "dependencies": [],
   "revision_note": "Accepted release feedback reconciled; declined findings excluded."
