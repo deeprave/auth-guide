@@ -29,6 +29,7 @@ CONFIGURATION_SCAFFOLD = """# auth-guide administration configuration
 # session_access_seconds = 86400
 # session_refresh_seconds = 129600
 # browser_session_idle_seconds = 1800
+# request_body_limit_bytes = 100000
 # signup_enabled = false
 # email_template_dir = ""  # Optional local email template overrides.
 # verification_public_url = "https://localhost:8443/rest/v1/email-verification/confirm"
@@ -77,6 +78,7 @@ class CLIConfiguration:
     session_access_seconds: int = 86400
     session_refresh_seconds: int = 129600
     browser_session_idle_seconds: int = 1800
+    request_body_limit_bytes: int = 100_000
     smtp: SMTPConfiguration | None = None
     verification_public_url: str | None = None
     login_url: str | None = None
@@ -178,6 +180,7 @@ def resolve_configuration(
         session_access_seconds=_positive_seconds(values, "session_access_seconds", 86400),
         session_refresh_seconds=_positive_seconds(values, "session_refresh_seconds", 129600),
         browser_session_idle_seconds=_positive_seconds(values, "browser_session_idle_seconds", 1800),
+        request_body_limit_bytes=_positive_seconds(values, "request_body_limit_bytes", 100_000),
         smtp=_smtp_configuration(values.get("smtp")),
         verification_public_url=verification_public_url,
         login_url=login_url,

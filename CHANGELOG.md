@@ -8,6 +8,7 @@
 - The provider session login, inspection, refresh and logout endpoints have been removed. Browser clients use the new `/rest/v1/session` endpoints and no longer receive a refresh token.
 - The old `/openapi.json` is replaced by separate `/api/openapi.json` and `/rest/openapi.json` descriptions.
 - Existing v0.8.0 provider state has no supported in-place upgrade path. This release supports fresh provider initialisation, including the updated session schema and a dedicated CSRF signing secret.
+- Request bodies are limited to 100,000 bytes by default; configure `request_body_limit_bytes` to allow a different size. Oversized requests receive HTTP 413.
 
 ### Added
 

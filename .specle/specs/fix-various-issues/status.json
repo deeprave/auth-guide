@@ -1,0 +1,24 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "bugfix",
+  "status": "approved",
+  "created_at": 1798636579,
+  "activated_at": 1798636579,
+  "updated_at": 1798637903,
+  "progress": {
+    "tasks_completed": 5,
+    "tasks_total": 5
+  },
+  "verification": {
+    "status": "pass",
+    "note": "Full suite: 527 passed, 4 skipped. Focused rerun: 125 passed. Ruff, ty, Bandit, package build and pre-commit passed."
+  },
+  "review": {
+    "status": "pass",
+    "findings": 0
+  },
+  "delivery": null,
+  "relationships": [],
+  "dependencies": [],
+  "revision_note": "Accepted release feedback reconciled; declined findings excluded."
+}

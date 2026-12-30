@@ -12,7 +12,7 @@ from tortoise.backends.base.client import BaseDBAsyncClient
 from tortoise.expressions import Q
 from tortoise.transactions import in_transaction
 
-from auth_guide.accounts.database_time import browser_expiry
+from auth_guide.accounts.database_time import browser_expiry, browser_session_unexpired
 from auth_guide.accounts.models import (
     AccountRecord,
     AccountTokenRecord,
@@ -140,8 +140,8 @@ class SessionService:
             )
         return BrowserSessionCredentials(session.id, access, token.raw_value, session.access_expires_at)
 
-    async def resolve_browser(self, credential: str) -> SessionRecord | None:
-        """Resolve and atomically renew an active browser session."""
+    async def resolve_browser(self, credential: str, *, renew: bool = True) -> SessionRecord | None:
+        """Resolve an active browser session, optionally renewing its expiry."""
         if not credential.startswith("ags_"):
             return None
         async with in_transaction() as connection:
@@ -158,6 +158,8 @@ class SessionService:
                 or not session.account.is_active
             ):
                 return None
+            if not renew:
+                return session if await browser_session_unexpired(connection, str(session.id)) else None
             changed, _ = await connection.execute_query(
                 "UPDATE sessions SET access_expires_at = "
                 "strftime('%Y-%m-%dT%H:%M:%f+00:00', 'now', printf('%+.6f seconds', ?)) "
