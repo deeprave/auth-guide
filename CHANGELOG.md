@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.9.1 - 2026-12-31
+
+### Breaking changes
+
+- Request bodies are limited to 100,000 bytes by default; configure `request_body_limit_bytes` to allow a different size. Oversized requests receive HTTP 413.
+
+### Fixed
+
+- Prevent browser mutations rejected by CSRF validation from extending the session's inactivity timeout.
+- Return the appropriate error when a managed account becomes unavailable during an account-data write, and report malformed PATCH bodies as `invalid_patch`.
+- Include the authenticated session fields in the browser OpenAPI response description.
+- Reject declared oversized requests before reading their bodies and close HTTP/1.1 connections when rejected request data remains unread.
+
 ## v0.9.0 - 2026-12-30
 
 ### Breaking changes
@@ -8,7 +21,6 @@
 - The provider session login, inspection, refresh and logout endpoints have been removed. Browser clients use the new `/rest/v1/session` endpoints and no longer receive a refresh token.
 - The old `/openapi.json` is replaced by separate `/api/openapi.json` and `/rest/openapi.json` descriptions.
 - Existing v0.8.0 provider state has no supported in-place upgrade path. This release supports fresh provider initialisation, including the updated session schema and a dedicated CSRF signing secret.
-- Request bodies are limited to 100,000 bytes by default; configure `request_body_limit_bytes` to allow a different size. Oversized requests receive HTTP 413.
 
 ### Added
 
