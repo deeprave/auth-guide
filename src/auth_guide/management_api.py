@@ -66,6 +66,18 @@ class RequestBodyLimit:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+
+        async def reject(*, unread: bool) -> None:
+            headers = {"Connection": "close"} if unread and scope.get("http_version") in {"1.0", "1.1"} else None
+            await PlainTextResponse("Request body too large", status_code=413, headers=headers)(scope, receive, send)
+
+        lengths = [value for name, value in scope["headers"] if name.lower() == b"content-length"]
+        if len(lengths) == 1 and lengths[0].isdigit():
+            declared = lengths[0].lstrip(b"0") or b"0"
+            maximum = str(self.limit).encode("ascii")
+            if len(declared) > len(maximum) or (len(declared) == len(maximum) and declared > maximum):
+                await reject(unread=True)
+                return
         body = bytearray()
         while True:
             message = await receive()
@@ -73,7 +85,7 @@ class RequestBodyLimit:
                 return
             chunk = message.get("body", b"")
             if len(body) + len(chunk) > self.limit:
-                await PlainTextResponse("Request body too large", status_code=413)(scope, receive, send)
+                await reject(unread=message.get("more_body", False))
                 return
             body.extend(chunk)
             if not message.get("more_body", False):

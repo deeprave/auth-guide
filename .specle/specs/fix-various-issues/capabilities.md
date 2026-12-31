@@ -10,7 +10,7 @@ For unsafe browser requests with a valid session-bound CSRF cookie, validate the
 
 The API SHALL limit incoming request bodies to a configurable number of bytes, defaulting to 100,000, and return 413 for oversized requests. This does not impose a limit on stored document size or patch expansion. The browser session OpenAPI response SHALL describe both authenticated and unauthenticated shapes.
 
-- **WHEN** a request body exceeds the configured limit, **THEN** reject it with 413 without executing the requested operation.
+- **WHEN** a request body exceeds the configured limit, **THEN** reject it with 413 without executing the requested operation. A valid oversized Content-Length is rejected before the body is read; HTTP/1.1 connections with unread rejected data are closed.
 - **WHEN** a client reads the browser OpenAPI schema, **THEN** the documented session responses include the fields actually returned.
 
 ## Updated: session-account-application-data

@@ -156,6 +156,61 @@ async def test_malformed_patch_and_put_have_distinct_error_codes(application_dat
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("owner", ["managed", "session"])
+async def test_malformed_patch_reports_invalid_patch_for_managed_and_session_data(application_database, owner):
+    account, _, _ = await create_data_account(retained=True)
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        if owner == "session":
+            csrf = issue_csrf_token("test-key", issued.access_token, "session")
+            client.cookies.set("__Host-session", issued.access_token)
+            client.cookies.set("__Host-csrf", csrf)
+            route, headers = "/rest/v1/session/data", {"X-CSRF-Token": csrf}
+        else:
+            account.grants = ["accounts:manage"]
+            await account.save(update_fields=["grants"])
+            issued_token = await generate_account_token()
+            await AccountTokenRecord.create(
+                account=account, label="admin", verifier=issued_token.verifier, scopes=account.grants
+            )
+            target, _, _ = await create_data_account("target@example.com", retained=True)
+            route = f"/api/v1/accounts/{target.id}/data"
+            headers = {"Authorization": f"Bearer {issued_token.raw_value}"}
+        response = await client.patch(route, content=b"{", headers=headers)
+        assert response.status_code == 422
+        assert response.json() == {"detail": {"code": "invalid_patch"}}
+        if owner == "session":
+            assert (await SessionRecord.get(id=issued.session_id)).data == {}
+        else:
+            assert (await AccountRecord.get(id=target.id)).data == {"retained": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("invalidity", ["expired", "revoked"])
+@pytest.mark.parametrize("route", ["/rest/v1/session/data", "/rest/v1/accounts/me/data"])
+async def test_invalid_session_takes_precedence_over_invalid_csrf_header(application_database, invalidity, route):
+    account, _, _ = await create_data_account()
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    if invalidity == "expired":
+        await SessionRecord.filter(id=issued.session_id).update(
+            access_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)
+        )
+    else:
+        await SessionRecord.filter(id=issued.session_id).update(revoked=True)
+    app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
+        response = await client.put(route, json={})
+        assert response.status_code == 401
+        assert "__Host-session=" in response.headers["set-cookie"]
+        assert "max-age=0" in response.headers["set-cookie"].lower()
+
+
+@pytest.mark.anyio
 async def test_browser_openapi_describes_authenticated_and_unauthenticated_sessions():
     app = create_management_application(csrf_signing_key="test-key")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:

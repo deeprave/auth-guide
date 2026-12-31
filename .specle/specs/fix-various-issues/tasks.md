@@ -9,3 +9,5 @@
 - [x] Classify malformed PATCH bodies as `invalid_patch` while retaining the PUT error classification.
 
 - [x] Describe the complete authenticated and unauthenticated browser session responses in OpenAPI.
+
+- [x] Reject declared oversized bodies before reading and close HTTP/1.1 connections with unread oversized request data.
