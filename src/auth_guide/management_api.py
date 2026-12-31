@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from tortoise.exceptions import DBConnectionError, DoesNotExist, IntegrityError, OperationalError
 from tortoise.transactions import in_transaction
 from uvicorn import Config, Server
@@ -52,6 +53,53 @@ from auth_guide.endpoint_paths import (
     EndpointPaths,
 )
 from auth_guide.tls import LocalCertificateAuthority
+
+
+class RequestBodyLimit:
+    """Reject oversized HTTP bodies before invoking application endpoints."""
+
+    def __init__(self, app: ASGIApp, limit: int) -> None:
+        self.app = app
+        self.limit = limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def reject(*, unread: bool) -> None:
+            headers = {"Connection": "close"} if unread and scope.get("http_version") in {"1.0", "1.1"} else None
+            await PlainTextResponse("Request body too large", status_code=413, headers=headers)(scope, receive, send)
+
+        lengths = [value for name, value in scope["headers"] if name.lower() == b"content-length"]
+        if len(lengths) == 1 and lengths[0].isdigit():
+            declared = lengths[0].lstrip(b"0") or b"0"
+            maximum = str(self.limit).encode("ascii")
+            if len(declared) > len(maximum) or (len(declared) == len(maximum) and declared > maximum):
+                await reject(unread=True)
+                return
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] == "http.disconnect":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > self.limit:
+                await reject(unread=message.get("more_body", False))
+                return
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+        delivered = False
+
+        async def replay() -> Message:
+            nonlocal delivered
+            if not delivered:
+                delivered = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+            return await receive()
+
+        await self.app(scope, replay, send)
 
 
 async def _raw_path_suffix(raw_path: bytes, prefix: str) -> bytes | None:
@@ -272,6 +320,7 @@ def create_management_application(
     browser_prefix: str = DEFAULT_BROWSER_PREFIX,
     api_version: str = DEFAULT_API_VERSION,
     csrf_signing_key: str | None = None,
+    request_body_limit_bytes: int = 100_000,
 ) -> FastAPI:
     """Create the provider's versioned management API application."""
     application = FastAPI(
@@ -281,6 +330,7 @@ def create_management_application(
         redoc_url=None,
         openapi_url=None,
     )
+    application.add_middleware(RequestBodyLimit, limit=request_body_limit_bytes)
 
     paths = EndpointPaths(api_prefix, browser_prefix, api_version)
     application.state.csrf_signing_key = csrf_signing_key
@@ -461,7 +511,7 @@ def create_management_application(
         principal: Annotated[AuthenticatedPrincipal, Depends(require_principal)],
     ) -> None:
         """Apply an RFC 6902 patch to the authenticated account's application data."""
-        operations = await decode_application_json(await request.body())
+        operations = await decode_application_json(await request.body(), error_code="invalid_patch")
         await patch_application_data(principal.account, operations, token_id=principal.token.id)
 
     async def resolve_managed_data_account(account_id: UUID, principal: AuthenticatedPrincipal) -> AccountRecord:
@@ -516,7 +566,9 @@ def create_management_application(
         """Patch the selected account's application data when authorised."""
         account = await resolve_managed_data_account(account_id, principal)
         await patch_application_data(
-            account, await decode_application_json(await request.body()), token_id=principal.token.id
+            account,
+            await decode_application_json(await request.body(), error_code="invalid_patch"),
+            token_id=principal.token.id,
         )
 
     @application.post(LEGACY_GUIDE_AUTHENTICATION, response_model=GuideAuthenticationResponse)
@@ -1028,6 +1080,11 @@ def create_management_application(
         if validate_csrf_token(csrf_signing_key, credential, "session", csrf_cookie) != "valid":
             return None
         try:
+            if (
+                request.method not in {"GET", "HEAD", "OPTIONS"}
+                and check_browser_csrf(request, credential, "session") != "valid"
+            ):
+                return await sessions.resolve_browser(credential, renew=False)
             return await sessions.resolve_browser(credential)
         except (OperationalError, DBConnectionError, OSError):
             raise HTTPException(status_code=503, detail="Session storage is unavailable") from None
@@ -1101,7 +1158,7 @@ def create_management_application(
         session = await resolve_browser_data_session(request, response)
         if isinstance(session, Response):
             return session
-        operations = await decode_application_json(await request.body())
+        operations = await decode_application_json(await request.body(), error_code="invalid_patch")
         await patch_application_data(session, operations)
         return None
 
@@ -1112,11 +1169,42 @@ def create_management_application(
                 "content": {
                     "application/json": {
                         "schema": {
-                            "type": "object",
-                            "properties": {
-                                "authenticated": {"type": "boolean"},
-                                "data": {"type": "object", "additionalProperties": True},
-                            },
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "required": ["authenticated"],
+                                    "properties": {"authenticated": {"type": "boolean", "const": False}},
+                                },
+                                {
+                                    "type": "object",
+                                    "required": [
+                                        "authenticated",
+                                        "account_id",
+                                        "grants",
+                                        "notifications",
+                                        "access_expires_at",
+                                        "data",
+                                    ],
+                                    "properties": {
+                                        "authenticated": {"type": "boolean", "const": True},
+                                        "account_id": {"type": "string", "format": "uuid"},
+                                        "grants": {"type": "array", "items": {"type": "string"}},
+                                        "notifications": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "required": ["id", "type"],
+                                                "properties": {
+                                                    "id": {"type": "string", "format": "uuid"},
+                                                    "type": {"type": "string"},
+                                                },
+                                            },
+                                        },
+                                        "access_expires_at": {"type": "string", "format": "date-time"},
+                                        "data": {"type": "object", "additionalProperties": True},
+                                    },
+                                },
+                            ],
                         }
                     }
                 }

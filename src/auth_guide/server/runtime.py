@@ -204,6 +204,7 @@ class ProviderServerRuntime:
                             browser_prefix=route_paths.browser_prefix,
                             api_version=route_paths.version,
                             csrf_signing_key=csrf_signing_key,
+                            request_body_limit_bytes=getattr(configuration, "request_body_limit_bytes", 100_000),
                         )
                         application.state.email_delivery = delivery
                         application.state.email_verification = verification

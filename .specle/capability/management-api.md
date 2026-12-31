@@ -122,7 +122,7 @@ The HTTPS management API SHALL offer public signup when enabled in provider conf
 
 ## Requirement: Separate API descriptions and composed routes
 
-The provider SHALL publish `/api/openapi.json` for provider operations, including the fixed `POST /v1/authenticate` compatibility operation, and `/rest/openapi.json` for browser hand-offs, session operations and forwarded management operations. Each description SHALL reflect its domain's registered operations and security requirements. Interactive documentation and the old `/openapi.json` endpoint remain unavailable. Routes, schema locations and path-sensitive handling SHALL be derived from supplied namespace prefixes and API version, except for the fixed compatibility operation.
+The provider SHALL publish `/api/openapi.json` for provider operations, including the fixed `POST /v1/authenticate` compatibility operation, and `/rest/openapi.json` for browser hand-offs, session operations and forwarded management operations. Each description SHALL reflect its domain's registered operations and security requirements. The browser session response description SHALL include both authenticated and unauthenticated shapes and all returned fields. Interactive documentation and the old `/openapi.json` endpoint remain unavailable. Routes, schema locations and path-sensitive handling SHALL be derived from supplied namespace prefixes and API version, except for the fixed compatibility operation.
 
 ### Scenario: An old operation is requested
 - **WHEN** a caller requests a legacy `/v1/...` operation other than `POST /v1/authenticate`
@@ -139,3 +139,11 @@ The provider SHALL expose account-data GET, PUT and PATCH at `/api/v1/accounts/m
 ### Scenario: Managed account data is accessed
 - **WHEN** a caller with an authorised cross-account grant accesses another account's data
 - **THEN** the provider applies the account-data operation; unauthorised callers receive 403 before target lookup
+
+## Requirement: Request body limit
+
+The provider SHALL limit HTTP request bodies to a configurable number of bytes, defaulting to 100,000, and return 413 for oversized requests without executing the operation. A valid Content-Length above the limit SHALL be rejected before reading the body; received bytes SHALL also be counted. An HTTP/1.1 connection SHALL be closed when rejected request data remains unread. The limit does not impose a stored-document size or patch-expansion limit.
+
+### Scenario: A request exceeds the body limit
+- **WHEN** a request exceeds the configured limit
+- **THEN** the provider returns 413 without executing the operation

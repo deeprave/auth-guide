@@ -26,12 +26,12 @@ class _FieldSelection:
     children: dict[str, "_FieldSelection"] = field(default_factory=dict)
 
 
-async def decode_application_json(content: bytes) -> object:
+async def decode_application_json(content: bytes, *, error_code: str = "invalid_data") -> object:
     """Decode request JSON without reflecting submitted values in errors."""
     try:
         value = json.loads(content)
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise DataValidationError("invalid_data") from None
+        raise DataValidationError(error_code) from None
     await _validate_finite_numbers(value)
     return value
 
@@ -86,6 +86,38 @@ async def patch_application_data(
     await _update_application_data(record, operations=operations, token_id=token_id)
 
 
+async def _check_account_write_failure(record: AccountRecord, token_id: UUID | None) -> None:
+    """Distinguish invalid identity, denied authority and an unavailable target."""
+    if token_id is None:
+        raise HTTPException(status_code=401, detail="Identity is invalid")
+    connection = record._meta.db
+    identity = await connection.execute_query_dict(
+        "SELECT t.id FROM account_tokens t JOIN accounts actor ON actor.id = t.account_id "
+        "WHERE t.id = ? AND (actor.expires_at IS NULL OR julianday(actor.expires_at) > julianday('now')) "
+        "AND (t.session_bound = 0 OR EXISTS (SELECT 1 FROM sessions s "
+        "WHERE s.account_token_id = t.id AND s.account_id = actor.id AND s.revoked = 0 "
+        "AND julianday(s.access_expires_at) > julianday('now'))) ",
+        [str(token_id)],
+    )
+    if not identity:
+        raise HTTPException(status_code=401, detail="Identity is invalid")
+    authorised = await connection.execute_query_dict(
+        "SELECT t.id FROM account_tokens t JOIN accounts actor ON actor.id = t.account_id "
+        "WHERE t.id = ? AND (actor.id = ? OR EXISTS (SELECT 1 FROM json_each(actor.grants) g "
+        "WHERE g.value IN ('guide:admin', 'accounts:manage') AND (t.session_bound = 1 OR EXISTS "
+        "(SELECT 1 FROM json_each(t.scopes) sc WHERE sc.value = g.value))))",
+        [str(token_id), str(record.id)],
+    )
+    if not authorised:
+        raise HTTPException(status_code=403, detail="Token does not permit this operation")
+    target = await connection.execute_query_dict(
+        "SELECT id FROM accounts WHERE id = ? AND (expires_at IS NULL OR julianday(expires_at) > julianday('now'))",
+        [str(record.id)],
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="Account does not exist")
+
+
 async def _update_application_data(
     record: AccountRecord | SessionRecord,
     *,
@@ -98,6 +130,8 @@ async def _update_application_data(
     for _ in range(16):
         current = await model.get_or_none(id=record.id)
         if current is None:
+            if isinstance(record, AccountRecord):
+                await _check_account_write_failure(record, token_id)
             raise HTTPException(status_code=401, detail="Identity is invalid")
         if isinstance(current, SessionRecord) and (current.revoked or current.account_token_id is None):
             raise HTTPException(status_code=401, detail="Session is invalid")
@@ -175,17 +209,7 @@ async def _update_application_data(
                     [str(current.id), str(token_id)],
                 )
                 if not rows:
-                    identity = await connection.execute_query_dict(
-                        "SELECT t.id FROM account_tokens t JOIN accounts actor ON actor.id = t.account_id "
-                        "WHERE t.id = ? AND (actor.expires_at IS NULL OR julianday(actor.expires_at) > julianday('now')) "
-                        "AND (t.session_bound = 0 OR EXISTS (SELECT 1 FROM sessions s "
-                        "WHERE s.account_token_id = t.id AND s.account_id = actor.id AND s.revoked = 0 "
-                        "AND julianday(s.access_expires_at) > julianday('now')))",
-                        [str(token_id)],
-                    )
-                    if identity:
-                        raise HTTPException(status_code=403, detail="Token does not permit this operation")
-                    raise HTTPException(status_code=401, detail="Identity is invalid")
+                    await _check_account_write_failure(current, token_id)
         if changed:
             record.data = value
             return

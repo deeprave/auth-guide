@@ -1,0 +1,35 @@
+{
+  "$schema": "specle://schemas/change-status/1.0",
+  "kind": "bugfix",
+  "status": "complete",
+  "created_at": 1798636579,
+  "activated_at": 1798636579,
+  "updated_at": 1798698239,
+  "progress": {
+    "tasks_completed": 6,
+    "tasks_total": 6
+  },
+  "verification": {
+    "status": "pass",
+    "note": "535 passed, 4 skipped; Ruff, ty, Bandit, package build and pre-commit passed."
+  },
+  "review": {
+    "status": "pass",
+    "findings": 0
+  },
+  "delivery": {
+    "reference": "https://github.com/deeprave/auth-guide/pull/68",
+    "head_branch": "bugfix/fix-various-issues",
+    "target_branch": "main",
+    "commit": "197f5874f66faa46f4402f3e0922073457f40bbe",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/68",
+      "head_branch": "bugfix/fix-various-issues",
+      "target_branch": "main"
+    }
+  },
+  "relationships": [],
+  "dependencies": [],
+  "revision_note": "Reconciled AGY-001, AGY-002 and the accepted part of AGY-008.",
+  "archived_at": 1798698832
+}

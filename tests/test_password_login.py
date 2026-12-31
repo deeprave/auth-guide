@@ -279,7 +279,7 @@ async def test_browser_storage_failure_does_not_clear_session_cookie(database, m
 
     sessions = SessionService()
 
-    async def unavailable(credential):
+    async def unavailable(credential, *, renew=True):
         raise OperationalError("database unavailable")
 
     monkeypatch.setattr(sessions, "resolve_browser", unavailable)

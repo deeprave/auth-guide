@@ -1,0 +1,534 @@
+{
+  "$schema": "specle://schemas/review-findings/1.0",
+  "sources": [
+    {
+      "id": "release-feedback",
+      "system": "user",
+      "kind": "external-feedback",
+      "revision": "user-supplied feedback on release 0.9.0, 13 numbered items"
+    },
+    {
+      "id": "independent-review-release-fixes",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1798637903,
+      "review_phase": "implementation",
+      "implementation_revision": "sha256:8dfff96fd5d2e373d0609781e181da7e8b7622bf7854741af2623066eb4a936a",
+      "outcome": "approve"
+    },
+    {
+      "id": "agy-review-14f25e1",
+      "system": "local",
+      "kind": "external-review",
+      "revision": "sha256:2f35c79a8adb190f72781da59137ca0963e379f6a4c72252cd05e8ced1f72aef",
+      "implementation_revision": "14f25e1705b67983243431fa63b6331168804e5b",
+      "review_phase": "pull-request",
+      "outcome": "request-changes"
+    },
+    {
+      "id": "independent-review-agy-followup",
+      "system": "local",
+      "kind": "independent-review",
+      "reviewed_at": 1798698218,
+      "review_phase": "implementation-follow-up",
+      "implementation_revision": "sha256:30c3cd840cd3a563a9a0b3b36a9f5f012b8b92d9e136aa9769148f269751b5e0",
+      "outcome": "approve"
+    }
+  ],
+  "items": [
+    {
+      "id": "RF-1",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P2",
+      "description": "CSRF-rejected browser mutations renew the server-side session expiry",
+      "evidence": "src/auth_guide/management_api.py:1024; src/auth_guide/accounts/sessions.py:143",
+      "analysis": "Unsafe routes resolve and renew the session before checking the CSRF header. Safe requests do not require the header. SameSite cookie restrictions limit the claimed cross-site scenario.",
+      "recommendation": "Check the CSRF header before renewing unsafe requests, preserving existing 401 and 403 semantics.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted the finding after confirming that the header is required only for mutations.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Revised in place, implemented, verified, independently approved, and committed on PR #68."
+    },
+    {
+      "id": "RF-2",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P3",
+      "description": "Managed account-data writes report incorrect errors if the target expires or is deleted",
+      "evidence": "src/auth_guide/accounts/application_data.py:99; src/auth_guide/accounts/application_data.py:163",
+      "analysis": "Target disappearance can be classified as an invalid caller or denied permission instead of an unavailable target.",
+      "recommendation": "Distinguish invalid caller, insufficient authority, and unavailable target as 401, 403, and 404 respectively.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted correcting the error classification and covering both race points.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Revised in place, implemented, verified, independently approved, and committed on PR #68."
+    },
+    {
+      "id": "RF-3A",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P2",
+      "description": "Unbounded application-data requests and JSON Patch expansion can consume excessive resources",
+      "evidence": "src/auth_guide/management_api.py:446; src/auth_guide/accounts/application_data.py:105",
+      "analysis": "Request bodies and patch results have no application-level size caps; account and session data are also loaded during authentication.",
+      "recommendation": "Enforce a configurable request-body size limit with a 100,000-byte default; do not impose a stored-document size limit.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted a configurable 100,000-byte default request-body limit and declined a stored-document limit and a separate patch-expansion limit.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Revised in place, implemented, verified, independently approved, and committed on PR #68."
+    },
+    {
+      "id": "RF-3B",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P2",
+      "description": "Small JSON Patch requests can expand substantially during processing",
+      "evidence": "src/auth_guide/accounts/application_data.py:106",
+      "analysis": "A request size limit does not independently bound JSON Patch copy expansion or the size of persisted data.",
+      "recommendation": "Consider a separate limit on patch processing or expansion.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined a separate limit on patch expansion."
+    },
+    {
+      "id": "RF-3C",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P3",
+      "description": "Excessively deep field selections or nested data can raise an unhandled recursion error",
+      "evidence": "src/auth_guide/accounts/application_data.py:58; src/auth_guide/accounts/application_data.py:212",
+      "analysis": "A 1200-component field selection raised RecursionError in local verification; nested validation and copying also use recursion.",
+      "recommendation": "Handle excessive nesting and return a safe validation response.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User considers this scenario highly unlikely and declined the finding."
+    },
+    {
+      "id": "RF-4",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P4",
+      "description": "Application-data field database defaults differ between model definitions and migration",
+      "evidence": "src/auth_guide/accounts/models.py:79; src/auth_guide/accounts/models.py:237; src/auth_guide/accounts/migrations/0007_session_account_data.py:8",
+      "analysis": "ORM-created records receive the existing Python default; no supported workflow has been shown to require matching database defaults.",
+      "recommendation": "Decline absent evidence of a supported workflow affected by the mismatch.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined after confirming that ORM record creation applies the existing default."
+    },
+    {
+      "id": "RF-5",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P3",
+      "description": "Application-data storage failures can produce 500 rather than 503",
+      "evidence": "src/auth_guide/accounts/application_data.py:89; src/auth_guide/management_api.py:297",
+      "analysis": "The write path does not map storage exceptions to 503, while contention retry exhaustion already does.",
+      "recommendation": "Map recognised write storage failures to a safe 503.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User considers the scenario too unlikely and declined the finding."
+    },
+    {
+      "id": "RF-6",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P5",
+      "description": "Missing CSRF signing key yields inconsistent browser responses",
+      "evidence": "src/auth_guide/management_api.py:1024; src/auth_guide/management_api.py:1127; src/auth_guide/server/runtime.py:173; tests/test_server_lifecycle.py:271",
+      "analysis": "The application factory permits a missing key, but normal server startup resolves the secret first and rejects a missing secret. No supported running-server path to a missing key was established.",
+      "recommendation": "Decline unless constructing the application without a key is a supported deployment.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined; normal server startup requires the signing key."
+    },
+    {
+      "id": "RF-7",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P4",
+      "description": "Empty application-data keys cannot be selected individually",
+      "evidence": "src/auth_guide/accounts/application_data.py:61; src/auth_guide/accounts/application_data.py:203",
+      "analysis": "Empty object keys are accepted and returned in full reads but cannot be addressed by fields selections.",
+      "recommendation": "Decline absent an application requirement for selecting empty keys.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined the finding."
+    },
+    {
+      "id": "RF-8",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P4",
+      "description": "Forwarded 401 responses re-send a browser session cookie",
+      "evidence": "src/auth_guide/management_api.py:1254; src/auth_guide/management_api.py:1337; .specle/archive/add-ui-session-support/design.md:75",
+      "analysis": "A late response can re-send a stale cookie after logout, but the revoked session and missing CSRF cookie do not regain validity. A forwarded 401 does not necessarily establish that the browser session is invalid.",
+      "recommendation": "Decline because late stale cookies are already accounted for and restored access has not been established.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined the finding."
+    },
+    {
+      "id": "RF-9",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P4",
+      "description": "Patch evaluation precedes the final authorisation check",
+      "evidence": "src/auth_guide/accounts/application_data.py:99; src/auth_guide/accounts/application_data.py:145",
+      "analysis": "An initially authorised request can return a patch failure before detecting authority changes; the conditional write still checks identity and authority. A practical unauthorised read or write was not established.",
+      "recommendation": "Decline the narrow timing-dependent error distinction absent evidence of practical impact.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined the finding."
+    },
+    {
+      "id": "RF-10",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P4",
+      "description": "Malformed PATCH bodies report invalid_data instead of invalid_patch",
+      "evidence": "src/auth_guide/accounts/application_data.py:29; src/auth_guide/management_api.py:465; .specle/archive/add-session-account-data/design.md:91",
+      "analysis": "Malformed JSON and empty PATCH bodies receive invalid_data even though malformed patch representations should receive invalid_patch.",
+      "recommendation": "Return invalid_patch for malformed PATCH input and retain invalid_data for malformed PUT input.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted the correction.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Revised in place, implemented, verified, independently approved, and committed on PR #68."
+    },
+    {
+      "id": "RF-11",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P3",
+      "description": "Browser session OpenAPI schema omits authenticated response fields",
+      "evidence": "src/auth_guide/management_api.py:1113; src/auth_guide/management_api.py:1163",
+      "analysis": "The declared schema lists authenticated and data but omits account_id, grants, notifications and access_expires_at.",
+      "recommendation": "Document both authenticated and unauthenticated response shapes and the returned fields.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted the schema correction.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Revised in place, implemented, verified, independently approved, and committed on PR #68."
+    },
+    {
+      "id": "RF-12",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P4",
+      "description": "Stored JSON comparison depends on exact serialisation",
+      "evidence": "src/auth_guide/accounts/application_data.py:117; src/auth_guide/accounts/application_data.py:146",
+      "analysis": "A differently formatted stored value could fail comparison, but no supported workflow causing such a value or a current failure was established.",
+      "recommendation": "Decline without evidence of a supported workflow producing the mismatch.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined the finding."
+    },
+    {
+      "id": "RF-13",
+      "sources": [
+        "release-feedback"
+      ],
+      "severity": "P4",
+      "description": "Expired-session data test is rejected for a missing CSRF cookie before it tests expiry",
+      "evidence": "tests/test_application_data.py:791; src/auth_guide/management_api.py:1024",
+      "analysis": "The test supplies the session cookie but not a session-bound CSRF cookie, so its 401 does not establish expired-session rejection.",
+      "recommendation": "Provide a valid CSRF cookie so the test exercises expired-session rejection. Coverage for accepted behaviour changes belongs with those changes.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted repairing the expiry test; other proposed coverage is addressed only where relevant to accepted changes.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Revised in place, implemented, verified, independently approved, and committed on PR #68."
+    },
+    {
+      "id": "AGY-001",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P2",
+      "description": "An oversized HTTP/1.1 request may continue consuming server resources after the 413 response",
+      "evidence": "src/auth_guide/management_api.py:69; .venv/lib/python3.13/site-packages/uvicorn/protocols/http/h11_impl.py:268",
+      "analysis": "The request-body limit returns 413 without closing the connection. The installed Uvicorn h11 protocol resumes reading after a response and discards remaining request data; the normal server selects that protocol in this environment. A reverse proxy or client may alter the observed behaviour.",
+      "recommendation": "Close an HTTP/1.1 connection when rejecting an oversized request with unread body data, and verify behaviour through the real server.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted closing the HTTP/1.1 connection when rejecting an oversized request with unread body data and verifying the behaviour through the server.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Implemented the accepted scope, verified it, and obtained independent approval."
+    },
+    {
+      "id": "AGY-002",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P3",
+      "description": "Declared oversized requests are read before they are rejected",
+      "evidence": "src/auth_guide/management_api.py:68; .venv/lib/python3.13/site-packages/uvicorn/protocols/http/h11_impl.py:541",
+      "analysis": "The limit reads the body before considering Content-Length. Uvicorn sends 100 Continue when the application first reads a request with that expectation, even when its declared size already exceeds the configured limit.",
+      "recommendation": "Reject a valid Content-Length above the configured limit before reading the body; continue counting actual bytes for all other requests.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "revise",
+      "rationale": "User accepted early rejection for an oversized valid Content-Length while retaining actual body-byte enforcement.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Implemented the accepted scope, verified it, and obtained independent approval."
+    },
+    {
+      "id": "AGY-003",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P3",
+      "description": "A managed write can return 401 if the target becomes active during failure diagnosis",
+      "evidence": "src/auth_guide/accounts/application_data.py:130; src/auth_guide/management_api.py:781",
+      "analysis": "If the initial active-account lookup misses and the following identity, permission and target checks all pass, the write still raises 401. The API supports account reactivation, so that state can arise if reactivation occurs between the lookup and checks. A claimed sub-millisecond clock mismatch has not been reproduced.",
+      "recommendation": "Retry the bounded write loop when the follow-up checks all pass instead of reporting invalid identity.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User considers the concurrent reactivation case too unlikely to warrant a fix."
+    },
+    {
+      "id": "AGY-004",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P3",
+      "description": "Caller revocation during failure diagnosis can be reported as 403 instead of 401",
+      "evidence": "src/auth_guide/accounts/application_data.py:94; src/auth_guide/accounts/application_data.py:104",
+      "analysis": "The diagnostic queries run separately. If the caller token is removed after the identity query succeeds but before the authority query, the latter returns no row and the code raises 403. The claim about expiry alone is not established because the authority query does not recheck actor expiry.",
+      "recommendation": "Decline given the narrow concurrent timing window and the user\u2019s direction on unlikely races.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined the narrow token-revocation timing case."
+    },
+    {
+      "id": "AGY-005",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P4",
+      "description": "Browser session schema allows additional response properties and its test does not validate live payloads against the schema",
+      "evidence": "src/auth_guide/management_api.py:1155; tests/test_application_data.py:159",
+      "analysis": "The schema documents the returned fields and distinguishes variants with authenticated true or false. Allowing additional fields does not defeat that distinction; no contract requires responses to forbid extra fields. The schema test and endpoint tests are separate rather than validating live payloads against the schema.",
+      "recommendation": "Decline closing the schema absent a requirement to prohibit future fields; the existing tests cover the documented shapes and endpoint behaviour separately.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined unnecessarily restricting future fields in the GET /rest/v1/session response."
+    },
+    {
+      "id": "AGY-006",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P4",
+      "description": "Non-finite values in PATCH bodies return invalid_data rather than invalid_patch",
+      "evidence": "src/auth_guide/accounts/application_data.py:29; tests/test_application_data.py:643",
+      "analysis": "PATCH rejects non-finite values with 422 and invalid_data; tests establish safe rejection without an exact-code assertion. Other malformed JSON returns invalid_patch.",
+      "recommendation": "Decline changing this classification unless clients require a different code; invalid input is already rejected without changing stored data.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User confirms NaN is invalid data and declined changing the error classification."
+    },
+    {
+      "id": "AGY-007",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P4",
+      "description": "Direct application construction does not validate the request-body limit",
+      "evidence": "src/auth_guide/management_api.py:58; src/auth_guide/cli/config.py:183",
+      "analysis": "The normal provider configuration rejects non-positive and non-integer limits before constructing the app. Internal direct calls can pass an invalid limit. The helper validating the byte limit is named _positive_seconds, though it performs generic positive-integer validation.",
+      "recommendation": "Decline extra validation for direct internal construction and a cosmetic helper rename without a supported use case.",
+      "state": "decided",
+      "decision": "decline",
+      "route": null,
+      "rationale": "User declined extra validation of internal direct construction and the helper rename."
+    },
+    {
+      "id": "AGY-008",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P4",
+      "description": "Some accepted account-data and session behaviours lack direct regression coverage",
+      "evidence": "tests/test_application_data.py:143; tests/test_application_data.py:180; tests/test_application_data.py:278",
+      "analysis": "The new tests cover managed target disappearance for PATCH but not PUT; malformed JSON for own-account PATCH but not managed-account or session PATCH; and invalid CSRF headers on active but not expired or revoked sessions.",
+      "recommendation": "Add focused coverage for the accepted behaviours as part of verification, without adding workflow-only implementation tasks.",
+      "state": "decided",
+      "decision": "vary",
+      "route": "revise",
+      "rationale": "User declined additional managed-account disappearance coverage and accepted coverage for malformed PATCH on managed/session routes and 401 precedence for expired or revoked sessions with invalid CSRF headers.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "revise",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Implemented the accepted scope, verified it, and obtained independent approval."
+    },
+    {
+      "id": "AGY-009",
+      "sources": [
+        "agy-review-14f25e1"
+      ],
+      "severity": "P4",
+      "description": "Previously accepted feedback still has pending dispatch records",
+      "evidence": ".specle/specs/fix-various-issues/review-findings.json:34",
+      "analysis": "The six earlier accepted findings still record their in-place revision dispatches as pending despite implemented, verified and reviewed follow-up committed on PR #68. These records need reconciliation in the resolve workflow.",
+      "recommendation": "Reconcile the existing dispatches and record their outcomes in resolve after this triage; do not add implementation tasks.",
+      "state": "decided",
+      "decision": "accept",
+      "route": "reconcile",
+      "rationale": "User confirmed this is normal reconciliation; previous dispatches are now reconciled.",
+      "dispatch": {
+        "state": "completed",
+        "workflow": "reconcile",
+        "execution": "in-place",
+        "resulting_spec": "fix-various-issues"
+      },
+      "outcome": "Reconciled the six prior dispatch records and added the resolution summary."
+    }
+  ],
+  "resolutions": [
+    {
+      "outcome": "follow-up completed",
+      "resolved_at": 1798697980,
+      "source_ids": [
+        "release-feedback"
+      ],
+      "item_ids": [
+        "RF-1",
+        "RF-2",
+        "RF-3A",
+        "RF-3B",
+        "RF-3C",
+        "RF-4",
+        "RF-5",
+        "RF-6",
+        "RF-7",
+        "RF-8",
+        "RF-9",
+        "RF-10",
+        "RF-11",
+        "RF-12",
+        "RF-13"
+      ],
+      "counts": {
+        "total": 15,
+        "accepted": 6,
+        "varied": 0,
+        "no_action": 9,
+        "dispatched": 6,
+        "completed": 6,
+        "pending": 0,
+        "failed": 0
+      }
+    },
+    {
+      "outcome": "follow-up approved",
+      "resolved_at": 1798698218,
+      "source_ids": [
+        "agy-review-14f25e1"
+      ],
+      "item_ids": [
+        "AGY-001",
+        "AGY-002",
+        "AGY-003",
+        "AGY-004",
+        "AGY-005",
+        "AGY-006",
+        "AGY-007",
+        "AGY-008",
+        "AGY-009"
+      ],
+      "counts": {
+        "total": 9,
+        "accepted": 3,
+        "varied": 1,
+        "no_action": 5,
+        "dispatched": 4,
+        "completed": 4,
+        "pending": 0,
+        "failed": 0
+      }
+    }
+  ]
+}

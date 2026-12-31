@@ -6,6 +6,7 @@ import httpx
 import pytest
 from tortoise import Tortoise
 
+from auth_guide import management_api as management_api_module
 from auth_guide.accounts import AccountTokenRecord, generate_account_token
 from auth_guide.accounts import application_data as application_data_module
 from auth_guide.accounts.application_data import DataValidationError, read_application_data
@@ -99,6 +100,165 @@ async def create_data_account(email: str = "owner@example.com", **data):
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("chunked", [False, True])
+async def test_request_body_limit_rejects_oversized_data_before_mutation(application_database, chunked):
+    account, _, bearer = await create_data_account(retained=True)
+    app = create_management_application(csrf_signing_key="test-key", request_body_limit_bytes=32)
+    headers = {"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"}
+
+    async def chunks():
+        yield b'{"value":"'
+        yield b"x" * 32
+        yield b'"}'
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        content = chunks() if chunked else b'{"value":"' + b"x" * 32 + b'"}'
+        response = await client.put("/api/v1/accounts/me/data", content=content, headers=headers)
+        assert response.status_code == 413
+        assert (await AccountRecord.get(id=account.id)).data == {"retained": True}
+        assert (
+            await client.put("/api/v1/accounts/me/data", content=b'{"ok":true}', headers=headers)
+        ).status_code == 204
+
+
+@pytest.mark.anyio
+async def test_default_request_body_limit_is_100000_bytes():
+    app = create_management_application()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        assert (await client.post("/api/v1/no-such-route", content=b"x" * 100_000)).status_code == 404
+        assert (await client.post("/api/v1/no-such-route", content=b"x" * 100_001)).status_code == 413
+
+
+def test_request_body_limit_configuration(tmp_path):
+    from auth_guide.cli.config import resolve_configuration
+
+    config = tmp_path / "provider.toml"
+    assert resolve_configuration(config).request_body_limit_bytes == 100_000
+    config.write_text("request_body_limit_bytes = 321\n")
+    assert resolve_configuration(config).request_body_limit_bytes == 321
+    config.write_text("request_body_limit_bytes = 0\n")
+    with pytest.raises(ValueError, match="request_body_limit_bytes"):
+        resolve_configuration(config)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("content", [b"", b"{", b"\xff"])
+async def test_malformed_patch_and_put_have_distinct_error_codes(application_database, content):
+    account, _, bearer = await create_data_account(retained=True)
+    app = create_management_application(csrf_signing_key="test-key")
+    headers = {"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        for method, code in (("PATCH", "invalid_patch"), ("PUT", "invalid_data")):
+            response = await client.request(method, "/api/v1/accounts/me/data", content=content, headers=headers)
+            assert response.status_code == 422
+            assert response.json() == {"detail": {"code": code}}
+        assert (await AccountRecord.get(id=account.id)).data == {"retained": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("owner", ["managed", "session"])
+async def test_malformed_patch_reports_invalid_patch_for_managed_and_session_data(application_database, owner):
+    account, _, _ = await create_data_account(retained=True)
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        if owner == "session":
+            csrf = issue_csrf_token("test-key", issued.access_token, "session")
+            client.cookies.set("__Host-session", issued.access_token)
+            client.cookies.set("__Host-csrf", csrf)
+            route, headers = "/rest/v1/session/data", {"X-CSRF-Token": csrf}
+        else:
+            account.grants = ["accounts:manage"]
+            await account.save(update_fields=["grants"])
+            issued_token = await generate_account_token()
+            await AccountTokenRecord.create(
+                account=account, label="admin", verifier=issued_token.verifier, scopes=account.grants
+            )
+            target, _, _ = await create_data_account("target@example.com", retained=True)
+            route = f"/api/v1/accounts/{target.id}/data"
+            headers = {"Authorization": f"Bearer {issued_token.raw_value}"}
+        response = await client.patch(route, content=b"{", headers=headers)
+        assert response.status_code == 422
+        assert response.json() == {"detail": {"code": "invalid_patch"}}
+        if owner == "session":
+            assert (await SessionRecord.get(id=issued.session_id)).data == {}
+        else:
+            assert (await AccountRecord.get(id=target.id)).data == {"retained": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("invalidity", ["expired", "revoked"])
+@pytest.mark.parametrize("route", ["/rest/v1/session/data", "/rest/v1/accounts/me/data"])
+async def test_invalid_session_takes_precedence_over_invalid_csrf_header(application_database, invalidity, route):
+    account, _, _ = await create_data_account()
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    if invalidity == "expired":
+        await SessionRecord.filter(id=issued.session_id).update(
+            access_expires_at=datetime.now(timezone.utc) - timedelta(seconds=1)
+        )
+    else:
+        await SessionRecord.filter(id=issued.session_id).update(revoked=True)
+    app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
+        response = await client.put(route, json={})
+        assert response.status_code == 401
+        assert "__Host-session=" in response.headers["set-cookie"]
+        assert "max-age=0" in response.headers["set-cookie"].lower()
+
+
+@pytest.mark.anyio
+async def test_browser_openapi_describes_authenticated_and_unauthenticated_sessions():
+    app = create_management_application(csrf_signing_key="test-key")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        schema = (await client.get("/rest/openapi.json")).json()
+        response = schema["paths"]["/rest/v1/session"]["get"]["responses"]["200"]["content"]["application/json"][
+            "schema"
+        ]
+        variants = response["oneOf"]
+        authenticated = next(item for item in variants if item["properties"]["authenticated"]["const"] is True)
+        unauthenticated = next(item for item in variants if item["properties"]["authenticated"]["const"] is False)
+        assert set(authenticated["required"]) == {
+            "authenticated",
+            "account_id",
+            "grants",
+            "notifications",
+            "access_expires_at",
+            "data",
+        }
+        assert unauthenticated["required"] == ["authenticated"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("method", "route", "payload"),
+    [
+        ("PUT", "/rest/v1/session/data", {}),
+        ("PATCH", "/rest/v1/session/data", []),
+        ("POST", "/rest/v1/session/logout", None),
+        ("POST", "/rest/v1/session/notifications/acknowledge", {"ids": []}),
+        ("PUT", "/rest/v1/accounts/me/data", {}),
+    ],
+)
+async def test_invalid_csrf_header_does_not_renew_browser_session(application_database, method, route, payload):
+    account, _, _ = await create_data_account()
+    sessions = SessionService()
+    issued = await sessions.create_browser(account)
+    expiry = datetime.now(timezone.utc) + timedelta(seconds=10)
+    await SessionRecord.filter(id=issued.session_id).update(access_expires_at=expiry)
+    app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
+        response = await client.request(method, route, json=payload)
+        assert response.status_code == 403
+        assert (await SessionRecord.get(id=issued.session_id)).access_expires_at == expiry
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("route", ["/rest/v1/session/data", "/rest/v1/accounts/me/data", "/rest/v1/session/logout"])
 async def test_session_without_csrf_cookie_is_unauthenticated_and_not_renewed(application_database, route):
     account, _, _ = await create_data_account()
@@ -168,6 +328,49 @@ async def test_managed_account_data_operations_require_matching_authority(applic
         ).status_code == 204
         assert (await client.get(route, headers=headers)).json() == {"changed": 1, "more": 2}
         assert (await AccountRecord.get(id=admin.id)).data == {"own": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("when", ["before_read", "before_update"])
+@pytest.mark.parametrize("outcome", ["deleted", "expired"])
+async def test_managed_patch_target_removed_during_write_returns_404(application_database, monkeypatch, when, outcome):
+    actor, _, _ = await create_data_account("actor@example.com")
+    actor.grants = ["accounts:manage"]
+    await actor.save(update_fields=["grants"])
+    issued = await generate_account_token()
+    await AccountTokenRecord.create(account=actor, label="admin", verifier=issued.verifier, scopes=actor.grants)
+    target, _, _ = await create_data_account("target@example.com", retained=True)
+
+    async def remove_target():
+        if outcome == "deleted":
+            await target.delete()
+        else:
+            await AccountRecord.filter(id=target.id).update(expires_at=datetime.now(timezone.utc) - timedelta(days=1))
+
+    if when == "before_read":
+        original = management_api_module.patch_application_data
+
+        async def remove_before_read(record, operations, *, token_id):
+            await remove_target()
+            await original(record, operations, token_id=token_id)
+
+        monkeypatch.setattr(management_api_module, "patch_application_data", remove_before_read)
+    else:
+        original_validate = application_data_module.validate_application_data
+
+        async def remove_before_update(value):
+            await remove_target()
+            return await original_validate(value)
+
+        monkeypatch.setattr(application_data_module, "validate_application_data", remove_before_update)
+    app = create_management_application(csrf_signing_key="test-key")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
+        response = await client.patch(
+            f"/api/v1/accounts/{target.id}/data",
+            json=[{"op": "add", "path": "/updated", "value": True}],
+            headers={"Authorization": f"Bearer {issued.raw_value}"},
+        )
+        assert response.status_code == 404
 
 
 @pytest.mark.anyio
@@ -798,6 +1001,7 @@ async def test_expired_session_data_is_inaccessible_and_cleanup_removes_it(appli
     app = create_management_application(session_service=sessions, csrf_signing_key="test-key")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://example.test") as client:
         client.cookies.set("__Host-session", issued.access_token)
+        client.cookies.set("__Host-csrf", issue_csrf_token("test-key", issued.access_token, "session"))
         response = await client.get("/rest/v1/session/data")
         assert response.status_code == 401
         assert "private" not in response.text

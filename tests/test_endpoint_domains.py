@@ -151,7 +151,10 @@ async def test_schemas_describe_only_their_domain_and_guide_exception(
     status_schema = browser_paths[f"{browser_prefix}/{version}/session"]["get"]["responses"]["200"]["content"][
         "application/json"
     ]["schema"]
-    assert status_schema["properties"]["data"]["type"] == "object"
+    authenticated = next(
+        variant for variant in status_schema["oneOf"] if variant["properties"]["authenticated"]["const"]
+    )
+    assert authenticated["properties"]["data"]["type"] == "object"
     assert f"{api_prefix}/{version}/session/data" not in api_paths
     for method in ("get", "put", "patch"):
         assert api_paths[account_data][method]["security"]

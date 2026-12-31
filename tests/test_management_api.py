@@ -154,6 +154,50 @@ async def test_management_application_publishes_openapi_without_interactive_docu
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("declared", [True, False])
+async def test_oversized_https_request_is_rejected_and_connection_closed(tmp_path, declared):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen()
+    port = listener.getsockname()[1]
+    async with PlatformSecretProvider("request-limit-test", MemoryKeyring()) as secrets:
+        async with LocalCertificateAuthority(AsyncPath(tmp_path) / "tls", secrets) as authority:
+            await authority.initialise()
+            app = create_management_application(request_body_limit_bytes=32)
+            server = await create_management_server(app, authority, host="127.0.0.1", port=port)
+            serving = asyncio.create_task(server.serve(sockets=[listener]))
+            while not server.started:
+                await asyncio.sleep(0)
+            try:
+                context = ssl.create_default_context(cadata=await authority.get_root_certificate())
+                reader, writer = await asyncio.open_connection(
+                    "127.0.0.1", port, ssl=context, server_hostname="localhost"
+                )
+                try:
+                    if declared:
+                        writer.write(
+                            b"POST /api/v1/anything HTTP/1.1\r\nHost: localhost\r\n"
+                            b"Content-Length: 9999\r\nExpect: 100-continue\r\n\r\n"
+                        )
+                    else:
+                        writer.write(
+                            b"POST /api/v1/anything HTTP/1.1\r\nHost: localhost\r\n"
+                            b"Transfer-Encoding: chunked\r\n\r\n40\r\n" + b"x" * 64 + b"\r\n"
+                        )
+                    await writer.drain()
+                    headers = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=2)
+                    assert headers.startswith(b"HTTP/1.1 413 ")
+                    assert b"connection: close" in headers.lower()
+                    await asyncio.wait_for(reader.read(), timeout=2)
+                finally:
+                    writer.close()
+                    await writer.wait_closed()
+            finally:
+                server.should_exit = True
+                await serving
+
+
+@pytest.mark.anyio
 async def test_management_server_serves_only_trusted_https(tmp_path) -> None:
     """Every management operation works through trusted HTTPS, never plaintext."""
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
