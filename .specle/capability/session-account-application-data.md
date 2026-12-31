@@ -16,8 +16,14 @@ Authenticated current-account and current-session GET operations SHALL return th
 
 ### Requirement: Atomic application-data replacement and patching
 
-PUT SHALL replace the complete object, and PATCH SHALL apply standard RFC 6902 JSON Patch. Shared logic SHALL apply both operations for accounts and sessions. Successful writes SHALL return 204 with an empty body. Concurrent PATCH operations SHALL apply atomically to the latest stored object so updates to distinct fields compose; the last successfully applied PUT SHALL replace the prior object. Non-finite numbers, invalid data or field names, and unappliable patches SHALL return secret-safe 422 errors and leave the stored object unchanged.
+PUT SHALL replace the complete object, and PATCH SHALL apply standard RFC 6902 JSON Patch. Shared logic SHALL apply both operations for accounts and sessions. Successful writes SHALL return 204 with an empty body. Concurrent PATCH operations SHALL apply atomically to the latest stored object so updates to distinct fields compose; the last successfully applied PUT SHALL replace the prior object. Non-finite numbers, invalid data or field names, and unappliable patches SHALL return secret-safe 422 errors and leave the stored object unchanged. Undecodable PATCH JSON SHALL report `invalid_patch`, while undecodable PUT JSON SHALL report `invalid_data`; non-finite values remain `invalid_data`.
 
 - **WHEN** concurrent patches add or replace different fields, **THEN** the committed object retains all successfully applied updates and no stale snapshot overwrites another writer.
 - **WHEN** a patch removes a field whose value was null, **THEN** the field is removed rather than retained as null, and failure to apply any operation leaves the original object unchanged.
 - **WHEN** a caller supplies a non-object PUT, a patch that introduces a dot/comma-bearing key or an unappliable patch, **THEN** the response identifies the error without echoing stored or submitted data values.
+
+### Requirement: Managed account-data write failures
+
+A managed write SHALL distinguish an invalid caller identity (401), insufficient authority (403) and an unavailable target account (404).
+
+- **WHEN** an authorised managed target is deleted or expires during a write, **THEN** the provider reports the unavailable target rather than treating the caller as unauthenticated or unauthorised.

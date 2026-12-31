@@ -30,7 +30,7 @@ The provider SHALL issue an opaque session identifier in a Secure, HttpOnly, hos
 
 ## Requirement: Browser CSRF protection
 
-Immediately before login the UI SHALL obtain pre-login state using `GET /rest/v1/session`. For an unauthenticated caller the provider SHALL return no active session and set a Secure, HttpOnly binding cookie and a separate Secure, JavaScript-readable CSRF cookie, both host-only and SameSite=Lax. The CSRF value SHALL be signed, time-limited and bound to the binding cookie; login SHALL require a matching header and cookie before checking credentials. Successful login SHALL replace the pre-login state with the authenticated session and a session-bound readable CSRF cookie. Authenticated state-changing browser requests SHALL require its matching header.
+Immediately before login the UI SHALL obtain pre-login state using `GET /rest/v1/session`. For an unauthenticated caller the provider SHALL return no active session and set a Secure, HttpOnly binding cookie and a separate Secure, JavaScript-readable CSRF cookie, both host-only and SameSite=Lax. The CSRF value SHALL be signed, time-limited and bound to the binding cookie; login SHALL require a matching header and cookie before checking credentials. Successful login SHALL replace the pre-login state with the authenticated session and a session-bound readable CSRF cookie. Authenticated state-changing browser requests SHALL require its matching header. Invalid or missing CSRF headers on an otherwise valid session SHALL return 403 without renewing the session; invalid sessions SHALL return 401. Safe requests do not require the CSRF header.
 
 ### Scenario: Login is prepared
 - **WHEN** an unauthenticated browser requests session status before submitting login
@@ -38,7 +38,7 @@ Immediately before login the UI SHALL obtain pre-login state using `GET /rest/v1
 
 ### Scenario: CSRF validation fails
 - **WHEN** an authenticated browser submits a mutation without a valid matching CSRF header
-- **THEN** the provider rejects the request with 403
+- **THEN** the provider rejects the request with 403 without renewing its idle expiry
 
 ## Requirement: Browser REST forwarding
 

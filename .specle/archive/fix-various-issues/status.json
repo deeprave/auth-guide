@@ -1,7 +1,7 @@
 {
   "$schema": "specle://schemas/change-status/1.0",
   "kind": "bugfix",
-  "status": "committed",
+  "status": "complete",
   "created_at": 1798636579,
   "activated_at": 1798636579,
   "updated_at": 1798698239,
@@ -21,9 +21,15 @@
     "reference": "https://github.com/deeprave/auth-guide/pull/68",
     "head_branch": "bugfix/fix-various-issues",
     "target_branch": "main",
-    "commit": "197f5874f66faa46f4402f3e0922073457f40bbe"
+    "commit": "197f5874f66faa46f4402f3e0922073457f40bbe",
+    "completion": {
+      "reference": "https://github.com/deeprave/auth-guide/pull/68",
+      "head_branch": "bugfix/fix-various-issues",
+      "target_branch": "main"
+    }
   },
   "relationships": [],
   "dependencies": [],
-  "revision_note": "Reconciled AGY-001, AGY-002 and the accepted part of AGY-008."
+  "revision_note": "Reconciled AGY-001, AGY-002 and the accepted part of AGY-008.",
+  "archived_at": 1798698832
 }
